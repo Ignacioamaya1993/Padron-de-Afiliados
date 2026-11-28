@@ -198,22 +198,45 @@ function safeAttachmentLink(data) {
   } catch { return ""; }
 }
 
+const fieldLabels = {
+  nombre: "Nombre", apellido: "Apellido", activo: "Estado", es_titular: "Titular", afiliado_id: "Afiliado",
+  fecha: "Fecha", fecha_inicio: "Fecha de inicio", fecha_fin: "Fecha de fin", observaciones: "Observaciones",
+  descripcion: "Descripción", tipo: "Tipo", tipo_documento: "Tipo de documento", nombre_archivo: "Archivo",
+  url: "Archivo adjunto", archivo_url: "Archivo adjunto", fecha_subida: "Fecha de carga", fecha_emision: "Emisión",
+  fecha_vencimiento: "Vencimiento", sin_vencimiento: "Sin vencimiento", dosis: "Dosis", medicamento: "Medicamento",
+  cantidad: "Cantidad", frecuencia: "Frecuencia", indicacion: "Indicación", cobertura: "Cobertura",
+  numero_socio: "Número de afiliado", grupo_sanguineo_id: "Grupo sanguíneo", plan_id: "Plan", categoria_id: "Categoría"
+};
+
+function prettyValue(value) {
+  if (value === null || value === undefined || value === "") return "Sin dato";
+  if (typeof value === "boolean") return value ? "Sí" : "No";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function recordTitle(event, data) {
+  const displayName = [data?.apellido, data?.nombre].filter(Boolean).join(", ") || data?.nombre || data?.nombre_archivo || data?.tipo || data?.descripcion;
+  const reference = displayName ? ` · ${displayName}` : ` · registro #${event.registro_id}`;
+  return `${tableLabels[event.tabla] || event.tabla}${reference}`;
+}
+
 function changeSummary(event) {
   const before = event.datos_anteriores || {};
   const after = event.datos_nuevos || {};
   const attachment = ["fichamedica_documentos", "cud_documentos"].includes(event.tabla);
-  let keys;
-  if (event.accion === "INSERT") keys = Object.keys(after);
-  else if (event.accion === "DELETE") keys = Object.keys(before);
-  else keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
-  keys = keys.filter(key => !["id", "created_at", "updated_at"].includes(key));
+  const action = { INSERT: "Alta", UPDATE: "Modificación", DELETE: "Eliminación" }[event.accion] || event.accion;
+  let keys = event.accion === "INSERT" ? Object.keys(after) : event.accion === "DELETE" ? Object.keys(before) : [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  keys = keys.filter(key => !["id", "created_at", "updated_at", "fecha_subida"].includes(key));
   const details = keys.map(key => {
-    const label = key.replaceAll("_", " ");
-    const value = event.accion === "DELETE" ? before[key] : after[key];
-    return `<li><strong>${escapeText(label)}:</strong> ${escapeText(typeof value === "object" ? JSON.stringify(value) : value ?? "—")}</li>`;
+    const label = fieldLabels[key] || key.replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
+    const previous = event.accion === "INSERT" ? "—" : prettyValue(before[key]);
+    const current = event.accion === "DELETE" ? "—" : prettyValue(after[key]);
+    return `<div class="audit-change-field"><strong>${escapeText(label)}</strong><span class="audit-before">${escapeText(previous)}</span><span class="audit-arrow" aria-hidden="true">→</span><span class="audit-after">${escapeText(current)}</span></div>`;
   }).join("");
   const attachLink = attachment ? safeAttachmentLink(event.datos_nuevos || event.datos_anteriores) : "";
-  return `<details><summary>Ver detalle${attachment ? " del adjunto" : ""}</summary>${attachment ? `<p>Archivo: ${escapeText((after.nombre_archivo || before.nombre_archivo || after.nombre || before.nombre || "Adjunto"))} ${attachLink}</p>` : ""}<ul>${details || "<li>Sin diferencias registradas.</li>"}</ul></details>`;
+  const identity = recordTitle(event, event.accion === "DELETE" ? before : after);
+  return `<details class="audit-detail"><summary><strong>${escapeText(action)}:</strong> ${escapeText(identity)}</summary><div class="audit-detail-content"><p class="audit-detail-intro">${event.accion === "INSERT" ? "Se creó este registro con los siguientes datos:" : event.accion === "DELETE" ? "Se eliminó el registro. Estos eran sus datos:" : "Campos modificados: valor anterior → valor actual."}</p>${attachment ? `<div class="audit-attachment"><strong>Adjunto:</strong> ${escapeText(after.nombre_archivo || before.nombre_archivo || "Archivo sin nombre")} · ${escapeText((after.tipo_documento || before.tipo_documento || after.tipo || before.tipo || "Tipo no indicado"))} ${attachLink}</div>` : ""}<div class="audit-change-list">${details || `<p>${attachment ? "No hay otros campos para mostrar." : "No se registraron campos adicionales."}</p>`}</div></div></details>`;
 }
 
 function drawAudit(item) {

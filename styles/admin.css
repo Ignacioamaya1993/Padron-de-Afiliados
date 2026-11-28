@@ -136,6 +136,19 @@ body.admin-page {
 .catalog-table td { padding: 10px 15px; border-top: 1px solid #e8edf2; vertical-align: middle; }
 .catalog-table tr:first-child td { border-top: 0; }
 .catalog-table input[type=text] { width: min(100%, 460px); }
+.audit-detail { min-width: 360px; }
+.audit-detail summary { color: var(--admin-ink); cursor: pointer; line-height: 1.45; }
+.audit-detail summary strong { color: var(--admin-blue-dark); }
+.audit-detail-content { min-width: 340px; max-width: 680px; padding: 10px 0 2px; }
+.audit-detail-intro { margin: 0 0 8px; color: var(--admin-muted); font-size: 12px; }
+.audit-change-list { display: grid; gap: 5px; }
+.audit-change-field { display: grid; grid-template-columns: minmax(105px, .7fr) minmax(100px, 1fr) 18px minmax(100px, 1fr); align-items: start; gap: 8px; padding: 7px 9px; border: 1px solid #e5ebf0; border-radius: 6px; background: #fbfcfd; font-size: 12px; }
+.audit-change-field strong { color: #354c61; }
+.audit-before { color: #81504c; overflow-wrap: anywhere; }
+.audit-arrow { color: #75889a; text-align: center; }
+.audit-after { color: #205d43; font-weight: 600; overflow-wrap: anywhere; }
+.audit-attachment { margin: 0 0 9px; padding: 9px 10px; border: 1px solid #d3e5eb; border-radius: 6px; background: #f2f8fa; color: #344f62; font-size: 12px; }
+.audit-attachment a { margin-left: 7px; color: var(--admin-blue-dark); font-weight: 650; }
 .catalog-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
 .admin-small-button { min-height: 34px; padding: 0 11px; }
 .admin-small-button.danger { border-color: #e3c5c3; color: #8d302c; }
