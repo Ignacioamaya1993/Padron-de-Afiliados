@@ -24,6 +24,7 @@ const notice = document.getElementById("adminNotice");
 const search = document.getElementById("catalogSearch");
 let selected = null;
 let rows = [];
+let referenceLabels = {};
 const auditViews = [
   { key: "audit_sessions", label: "Inicios de sesión", view: "sessions" },
   { key: "audit_changes", label: "Cambios de datos", view: "changes" }
@@ -208,9 +209,23 @@ const fieldLabels = {
   numero_socio: "Número de afiliado", grupo_sanguineo_id: "Grupo sanguíneo", plan_id: "Plan", categoria_id: "Categoría"
 };
 
-function prettyValue(value) {
+const referenceFields = {
+  plan_id: "planes", categoria_id: "categorias", parentesco_id: "parentescos", localidad_id: "localidades",
+  grupo_sanguineo_id: "grupo_sanguineo", tipo_medicamento_id: "tipo_medicamentos", tipo_material_id: "tipo_material_ortopedico",
+  tipo_practica_id: "tipo_practicasxreintegro", tipoequipo_id: "tipoequipo_oxigenoterapia",
+  tipo_atencion_id: "tipo_atencion_domiciliaria", tipo_derivacion_id: "tipo_derivaciones",
+  tipo_expediente_id: "tipo_expediente_discapacidad", tipo_internacion_id: "tipo_internaciones",
+  lugar_internacion_id: "lugar_internaciones", categoria_anterior: "categorias", categoria_nueva: "categorias"
+};
+
+function prettyValue(value, field) {
   if (value === null || value === undefined || value === "") return "Sin dato";
   if (typeof value === "boolean") return value ? "Sí" : "No";
+  const referenceTable = referenceFields[field];
+  if (referenceTable && value !== null && value !== undefined) {
+    const match = referenceLabels[referenceTable]?.get(String(value));
+    if (match) return `${match} (${value})`;
+  }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
@@ -230,8 +245,8 @@ function changeSummary(event) {
   keys = keys.filter(key => !["id", "created_at", "updated_at", "fecha_subida"].includes(key));
   const details = keys.map(key => {
     const label = fieldLabels[key] || key.replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
-    const previous = event.accion === "INSERT" ? "—" : prettyValue(before[key]);
-    const current = event.accion === "DELETE" ? "—" : prettyValue(after[key]);
+    const previous = event.accion === "INSERT" ? "—" : prettyValue(before[key], key);
+    const current = event.accion === "DELETE" ? "—" : prettyValue(after[key], key);
     return `<div class="audit-change-field"><strong>${escapeText(label)}</strong><span class="audit-before">${escapeText(previous)}</span><span class="audit-arrow" aria-hidden="true">→</span><span class="audit-after">${escapeText(current)}</span></div>`;
   }).join("");
   const attachLink = attachment ? safeAttachmentLink(event.datos_nuevos || event.datos_anteriores) : "";
@@ -253,7 +268,16 @@ async function loadAudit(item) {
   selected = item;
   drawNav(search.value);
   panel.innerHTML = `<div class="admin-empty"><h2>Cargando auditoría…</h2></div>`;
-  try { rows = await api(item.view === "sessions" ? "list_sessions" : "list_audit_events"); drawAudit(item); }
+  try {
+    if (item.view === "sessions") {
+      rows = await api("list_sessions");
+    } else {
+      const [events, labels] = await Promise.all([api("list_audit_events"), api("list_reference_labels")]);
+      rows = events;
+      referenceLabels = Object.fromEntries(Object.entries(labels).map(([table, values]) => [table, new Map(values.map(value => [String(value.id), value.nombre]))]));
+    }
+    drawAudit(item);
+  }
   catch (error) { panel.innerHTML = `<div class="admin-empty"><h2>No se pudo cargar la auditoría</h2><p>${escapeText(error.message)}</p></div>`; }
 }
 

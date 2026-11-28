@@ -123,6 +123,19 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     if (action === "list_audit_events") {
       return databaseRequest("auditoria_eventos?select=id,accion,tabla,registro_id,actor_id,actor_email,ocurrido_en,datos_anteriores,datos_nuevos&order=ocurrido_en.desc&limit=250");
     }
+    if (action === "list_reference_labels") {
+      const referenceTables = [
+        "planes", "categorias", "parentescos", "localidades", "grupo_sanguineo", "tipo_medicamentos",
+        "tipo_material_ortopedico", "tipo_practicasxreintegro", "tipoequipo_oxigenoterapia",
+        "tipo_atencion_domiciliaria", "tipo_derivaciones", "tipo_expediente_discapacidad",
+        "tipo_internaciones", "lugar_internaciones"
+      ];
+      const entries = await Promise.all(referenceTables.map(async referenceTable => [
+        referenceTable,
+        await databaseRequest(`${referenceTable}?select=id,nombre&order=nombre.asc`)
+      ]));
+      return Object.fromEntries(entries);
+    }
     const catalog = CATALOGS[table];
     if (!catalog) throw new AdminError(400, "INVALID_CATALOG");
 
