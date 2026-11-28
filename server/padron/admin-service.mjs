@@ -12,7 +12,6 @@ export const CATALOGS = {
     fields: ["nombre"],
     idType: "uuid",
     maxNameLength: 3,
-    readOnly: true
   },
   tipo_medicamentos: { label: "Tipos de medicamentos", fields: ["nombre"] },
   tipo_material_ortopedico: { label: "Tipos de materiales ortopédicos", fields: ["nombre"] },
@@ -43,6 +42,7 @@ function parseResponseBody(response) {
 
 export function createAdminService({ env = process.env, transport = fetch } = {}) {
   const secret = env.PADRON_SUPABASE_SECRET_KEY;
+  let auditActor = null;
 
   async function verifyAdmin(accessToken) {
     if (!accessToken || !secret?.startsWith("sb_secret_")) {
@@ -68,6 +68,7 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     if (!response.ok || user?.email?.toLowerCase() !== ADMIN_EMAIL) {
       throw new AdminError(403, "FORBIDDEN");
     }
+    return { id: user.id, email: user.email.toLowerCase() };
   }
 
   async function databaseRequest(path, options = {}) {
@@ -81,6 +82,10 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
           "Content-Type": "application/json",
           "Accept-Profile": "public",
           "Content-Profile": "public",
+          ...(auditActor ? {
+            "x-audit-actor-id": auditActor.id,
+            "x-audit-actor-email": auditActor.email
+          } : {}),
           ...options.headers
         },
         cache: "no-store",
@@ -111,7 +116,13 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
   }
 
   return async function manage({ accessToken, action, table, id, values }) {
-    await verifyAdmin(accessToken);
+    auditActor = await verifyAdmin(accessToken);
+    if (action === "list_sessions") {
+      return databaseRequest("historial_sesiones?select=id,user_id,email,session_id,inicio,fin,ultima_actividad,motivo_cierre,navegador&order=inicio.desc&limit=250");
+    }
+    if (action === "list_audit_events") {
+      return databaseRequest("auditoria_eventos?select=id,accion,tabla,registro_id,actor_id,actor_email,ocurrido_en,datos_anteriores,datos_nuevos&order=ocurrido_en.desc&limit=250");
+    }
     const catalog = CATALOGS[table];
     if (!catalog) throw new AdminError(400, "INVALID_CATALOG");
 

@@ -6,7 +6,7 @@ const catalogs = [
   { key: "categorias", label: "Categorías", active: true },
   { key: "parentescos", label: "Parentescos", titular: true },
   { key: "localidades", label: "Localidades" },
-  { key: "grupo_sanguineo", label: "Grupos sanguíneos", maxNameLength: 3, readOnly: true, note: "Este catálogo tiene ocho opciones fijas, todas ya cargadas: A+, A−, AB+, AB−, B+, B−, O+ y O−. La base limita cada opción a 3 caracteres." },
+  { key: "grupo_sanguineo", label: "Grupos sanguíneos", maxNameLength: 3, note: "La base permite hasta 3 caracteres por grupo sanguíneo." },
   { key: "tipo_medicamentos", label: "Tipos de medicamentos", note: "Los tipos nuevos se incorporan como opciones generales. Los tipos especiales actuales conservan sus reglas de carga y vencimiento." },
   { key: "tipo_material_ortopedico", label: "Tipos de materiales ortopédicos" },
   { key: "tipo_practicasxreintegro", label: "Tipos de prácticas por reintegro" },
@@ -24,6 +24,10 @@ const notice = document.getElementById("adminNotice");
 const search = document.getElementById("catalogSearch");
 let selected = null;
 let rows = [];
+const auditViews = [
+  { key: "audit_sessions", label: "Inicios de sesión", view: "sessions" },
+  { key: "audit_changes", label: "Cambios de datos", view: "changes" }
+];
 
 function escapeText(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -40,7 +44,30 @@ function showNotice(message, kind = "success") {
 
 function drawNav(filter = "") {
   nav.replaceChildren();
-  catalogs.filter(item => item.label.toLowerCase().includes(filter.toLowerCase())).forEach(item => {
+  const audits = auditViews.filter(item => item.label.toLowerCase().includes(filter.toLowerCase()));
+  if (audits.length) {
+    const heading = document.createElement("p");
+    heading.className = "admin-eyebrow";
+    heading.textContent = "AUDITORÍAS";
+    nav.append(heading);
+    audits.forEach(item => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `catalog-nav-button${selected?.key === item.key ? " is-active" : ""}`;
+      if (selected?.key === item.key) button.setAttribute("aria-current", "page");
+      button.textContent = item.label;
+      button.addEventListener("click", () => loadAudit(item));
+      nav.append(button);
+    });
+  }
+  const visibleCatalogs = catalogs.filter(item => item.label.toLowerCase().includes(filter.toLowerCase()));
+  if (visibleCatalogs.length) {
+    const heading = document.createElement("p");
+    heading.className = "admin-eyebrow";
+    heading.textContent = "CATÁLOGOS";
+    nav.append(heading);
+  }
+  visibleCatalogs.forEach(item => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `catalog-nav-button${selected?.key === item.key ? " is-active" : ""}`;
@@ -144,6 +171,67 @@ async function loadCatalog(item) {
   panel.innerHTML = `<div class="admin-empty"><span class="admin-empty-mark">…</span><h2>Cargando ${escapeText(item.label.toLowerCase())}</h2></div>`;
   try { rows = await api("list", item.key); drawCatalog(); }
   catch (error) { panel.innerHTML = `<div class="admin-empty"><h2>No se pudo cargar el catálogo</h2><p>${escapeText(error.message)}</p></div>`; }
+}
+
+function dateLabel(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("es-AR", { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+const tableLabels = Object.fromEntries(catalogs.map(item => [item.key, item.label]));
+Object.assign(tableLabels, {
+  afiliados: "Afiliados", medicamentos: "Medicamentos", fichamedica_documentos: "Adjuntos de ficha médica",
+  cud_documentos: "Adjuntos de CUD", oxigenoterapia: "Oxigenoterapia", internaciones: "Internaciones",
+  derivaciones: "Derivaciones", expediente_discapacidad: "Expedientes de discapacidad", practicas: "Prácticas",
+  practicas_reintegro: "Prácticas por reintegro", materiales_ortopedicos: "Materiales ortopédicos",
+  atencion_domiciliaria: "Atención domiciliaria", odontologia: "Odontología", traslado_ambulancia: "Traslados en ambulancia"
+});
+
+function safeAttachmentLink(data) {
+  const url = data?.url || data?.archivo_url || data?.ruta;
+  if (typeof url !== "string") return "";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return "";
+    return `<a href="${escapeText(parsed.href)}" target="_blank" rel="noopener noreferrer">Abrir archivo</a>`;
+  } catch { return ""; }
+}
+
+function changeSummary(event) {
+  const before = event.datos_anteriores || {};
+  const after = event.datos_nuevos || {};
+  const attachment = ["fichamedica_documentos", "cud_documentos"].includes(event.tabla);
+  let keys;
+  if (event.accion === "INSERT") keys = Object.keys(after);
+  else if (event.accion === "DELETE") keys = Object.keys(before);
+  else keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  keys = keys.filter(key => !["id", "created_at", "updated_at"].includes(key));
+  const details = keys.map(key => {
+    const label = key.replaceAll("_", " ");
+    const value = event.accion === "DELETE" ? before[key] : after[key];
+    return `<li><strong>${escapeText(label)}:</strong> ${escapeText(typeof value === "object" ? JSON.stringify(value) : value ?? "—")}</li>`;
+  }).join("");
+  const attachLink = attachment ? safeAttachmentLink(event.datos_nuevos || event.datos_anteriores) : "";
+  return `<details><summary>Ver detalle${attachment ? " del adjunto" : ""}</summary>${attachment ? `<p>Archivo: ${escapeText((after.nombre_archivo || before.nombre_archivo || after.nombre || before.nombre || "Adjunto"))} ${attachLink}</p>` : ""}<ul>${details || "<li>Sin diferencias registradas.</li>"}</ul></details>`;
+}
+
+function drawAudit(item) {
+  const isSessions = item.view === "sessions";
+  const body = isSessions ? rows.map(row => `<tr><td>${escapeText(dateLabel(row.inicio))}</td><td>${escapeText(row.email || "—")}</td><td>${escapeText(row.navegador || "—")}</td><td>${row.fin ? escapeText(dateLabel(row.fin)) : "Activa"}</td><td>${escapeText(row.motivo_cierre || "—")}</td></tr>`).join("") : rows.map(row => {
+    const action = { INSERT: "Alta", UPDATE: "Modificación", DELETE: "Baja" }[row.accion] || row.accion;
+    return `<tr><td>${escapeText(dateLabel(row.ocurrido_en))}</td><td>${escapeText(row.actor_email || "Sistema / usuario")}</td><td>${escapeText(action)}</td><td>${escapeText(tableLabels[row.tabla] || row.tabla)}</td><td>${escapeText(row.registro_id)}</td><td>${changeSummary(row)}</td></tr>`;
+  }).join("");
+  const headers = isSessions ? ["Inicio", "Usuario", "Navegador", "Fin", "Motivo"] : ["Fecha", "Usuario", "Acción", "Sección", "Registro", "Detalle"];
+  panel.innerHTML = `<div class="catalog-heading"><div><p class="admin-eyebrow">AUDITORÍA</p><h2>${escapeText(item.label)}</h2><p>${isSessions ? "Sesiones registradas por el padrón." : "Altas, modificaciones, bajas y metadatos de archivos guardados desde que se habilitó esta auditoría."}</p></div><span class="catalog-count">${rows.length} registros</span></div>${!isSessions && !rows.length ? `<div class="admin-readonly-note" role="note">El historial de cambios comienza desde la activación de la auditoría. Los inicios de sesión anteriores están disponibles en su sección.</div>` : ""}<div class="catalog-table-wrap"><table class="catalog-table"><thead><tr>${headers.map(header => `<th scope="col">${header}</th>`).join("")}</tr></thead><tbody>${body || `<tr><td colspan="${headers.length}">Todavía no hay registros.</td></tr>`}</tbody></table></div>`;
+}
+
+async function loadAudit(item) {
+  selected = item;
+  drawNav(search.value);
+  panel.innerHTML = `<div class="admin-empty"><h2>Cargando auditoría…</h2></div>`;
+  try { rows = await api(item.view === "sessions" ? "list_sessions" : "list_audit_events"); drawAudit(item); }
+  catch (error) { panel.innerHTML = `<div class="admin-empty"><h2>No se pudo cargar la auditoría</h2><p>${escapeText(error.message)}</p></div>`; }
 }
 
 search.addEventListener("input", () => drawNav(search.value));
