@@ -115,9 +115,9 @@ function drawCatalog() {
   const actionColumn = !item.readOnly;
   const rowsMarkup = rows.map(row => `
     <tr data-id="${escapeText(row.id)}">
-      <td>${item.readOnly ? `<span class="catalog-value">${escapeText(row.nombre)}</span>` : `<input type="text" class="row-name" value="${escapeText(row.nombre)}" maxlength="${item.maxNameLength || 120}" aria-label="Nombre: ${escapeText(row.nombre)}">`}</td>
-      ${extraColumn ? `<td><label class="admin-check"><input class="row-extra" type="checkbox" ${row[item.active ? "activo" : "es_titular"] ? "checked" : ""}>${item.active ? "Activo" : "Titular"}</label></td>` : ""}
-      ${actionColumn ? `<td><div class="catalog-actions"><button class="admin-small-button save-row" type="button" aria-label="Guardar ${escapeText(row.nombre)}">Guardar</button><button class="admin-small-button danger delete-row" type="button" aria-label="Eliminar ${escapeText(row.nombre)}">Eliminar</button></div></td>` : ""}
+      <td data-label="Opción">${item.readOnly ? `<span class="catalog-value">${escapeText(row.nombre)}</span>` : `<input type="text" class="row-name" value="${escapeText(row.nombre)}" maxlength="${item.maxNameLength || 120}" aria-label="Nombre: ${escapeText(row.nombre)}">`}</td>
+      ${extraColumn ? `<td data-label="${item.active ? "Estado" : "Titular"}"><label class="admin-check"><input class="row-extra" type="checkbox" ${row[item.active ? "activo" : "es_titular"] ? "checked" : ""}>${item.active ? "Activo" : "Titular"}</label></td>` : ""}
+      ${actionColumn ? `<td data-label="Acciones"><div class="catalog-actions"><button class="admin-small-button save-row" type="button" aria-label="Guardar ${escapeText(row.nombre)}">Guardar</button><button class="admin-small-button danger delete-row" type="button" aria-label="Eliminar ${escapeText(row.nombre)}">Eliminar</button></div></td>` : ""}
     </tr>`).join("");
   panel.innerHTML = `
     <div class="catalog-heading"><div><p class="admin-eyebrow">CATÁLOGO</p><h2>${escapeText(item.label)}</h2><p>Los cambios se reflejan en los formularios conectados a este catálogo.</p></div><span class="catalog-count">${rows.length} ${rows.length === 1 ? "registro" : "registros"}</span></div>
@@ -256,9 +256,9 @@ function changeSummary(event) {
 
 function drawAudit(item) {
   const isSessions = item.view === "sessions";
-  const body = isSessions ? rows.map(row => `<tr><td>${escapeText(dateLabel(row.inicio))}</td><td>${escapeText(row.email || "—")}</td><td>${escapeText(row.navegador || "—")}</td><td>${row.fin ? escapeText(dateLabel(row.fin)) : "Activa"}</td><td>${escapeText(row.motivo_cierre || "—")}</td></tr>`).join("") : rows.map(row => {
+  const body = isSessions ? rows.map(row => `<tr><td data-label="Inicio">${escapeText(dateLabel(row.inicio))}</td><td data-label="Usuario">${escapeText(row.email || "—")}</td><td data-label="Navegador">${escapeText(row.navegador || "—")}</td><td data-label="Fin">${row.fin ? escapeText(dateLabel(row.fin)) : "Activa"}</td><td data-label="Motivo">${escapeText(row.motivo_cierre || "—")}</td></tr>`).join("") : rows.map(row => {
     const action = { INSERT: "Alta", UPDATE: "Modificación", DELETE: "Baja" }[row.accion] || row.accion;
-    return `<tr><td>${escapeText(dateLabel(row.ocurrido_en))}</td><td>${escapeText(row.actor_email || "Sistema / usuario")}</td><td>${escapeText(action)}</td><td>${escapeText(tableLabels[row.tabla] || row.tabla)}</td><td>${escapeText(row.registro_id)}</td><td>${changeSummary(row)}</td></tr>`;
+    return `<tr><td data-label="Fecha">${escapeText(dateLabel(row.ocurrido_en))}</td><td data-label="Usuario">${escapeText(row.actor_email || "Sistema / usuario")}</td><td data-label="Acción">${escapeText(action)}</td><td data-label="Sección">${escapeText(tableLabels[row.tabla] || row.tabla)}</td><td data-label="Registro">${escapeText(row.registro_id)}</td><td data-label="Detalle">${changeSummary(row)}</td></tr>`;
   }).join("");
   const headers = isSessions ? ["Inicio", "Usuario", "Navegador", "Fin", "Motivo"] : ["Fecha", "Usuario", "Acción", "Sección", "Registro", "Detalle"];
   panel.innerHTML = `<div class="catalog-heading"><div><p class="admin-eyebrow">AUDITORÍA</p><h2>${escapeText(item.label)}</h2><p>${isSessions ? "Sesiones registradas por el padrón." : "Altas, modificaciones, bajas y metadatos de archivos guardados desde que se habilitó esta auditoría."}</p></div><span class="catalog-count">${rows.length} registros</span></div>${!isSessions && !rows.length ? `<div class="admin-readonly-note" role="note">El historial de cambios comienza desde la activación de la auditoría. Los inicios de sesión anteriores están disponibles en su sección.</div>` : ""}<div class="catalog-table-wrap"><table class="catalog-table"><thead><tr>${headers.map(header => `<th scope="col">${header}</th>`).join("")}</tr></thead><tbody>${body || `<tr><td colspan="${headers.length}">Todavía no hay registros.</td></tr>`}</tbody></table></div>`;
