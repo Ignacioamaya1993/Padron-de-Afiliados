@@ -21,11 +21,16 @@ const catalogs = [
 const nav = document.getElementById("catalogNav");
 const panel = document.getElementById("catalogPanel");
 const notice = document.getElementById("adminNotice");
+const confirmModal = document.getElementById("adminConfirm");
+const confirmTitle = document.getElementById("adminConfirmTitle");
+const confirmMessage = document.getElementById("adminConfirmMessage");
+const confirmCancel = document.getElementById("adminConfirmCancel");
+const confirmAccept = document.getElementById("adminConfirmAccept");
 const search = document.getElementById("catalogSearch");
 let selected = null;
 let rows = [];
 let referenceLabels = {};
-let auditState = { page: 1, pageSize: 25, total: 0, day: "", selectedIds: new Set() };
+let auditState = { page: 1, pageSize: 25, total: 0, day: "", operator: "", operators: [], selectedIds: new Set() };
 const auditViews = [
   { key: "audit_sessions", label: "Inicios de sesión", view: "sessions" },
   { key: "audit_changes", label: "Cambios de datos", view: "changes" }
@@ -42,6 +47,30 @@ function showNotice(message, kind = "success") {
   notice.hidden = false;
   clearTimeout(showNotice.timer);
   showNotice.timer = setTimeout(() => { notice.hidden = true; }, 5000);
+}
+
+function confirmAction(message, { title = "¿Confirmar acción?", acceptLabel = "Confirmar" } = {}) {
+  return new Promise(resolve => {
+    confirmTitle.textContent = title;
+    confirmMessage.textContent = message;
+    confirmAccept.textContent = acceptLabel;
+    confirmModal.hidden = false;
+    document.body.classList.add("modal-open");
+    const finish = value => {
+      confirmModal.hidden = true;
+      document.body.classList.remove("modal-open");
+      confirmCancel.removeEventListener("click", onCancel);
+      confirmAccept.removeEventListener("click", onAccept);
+      confirmModal.querySelector("[data-confirm-cancel]").removeEventListener("click", onCancel);
+      resolve(value);
+    };
+    const onCancel = () => finish(false);
+    const onAccept = () => finish(true);
+    confirmCancel.addEventListener("click", onCancel);
+    confirmAccept.addEventListener("click", onAccept);
+    confirmModal.querySelector("[data-confirm-cancel]").addEventListener("click", onCancel);
+    confirmAccept.focus();
+  });
 }
 
 function drawNav(filter = "") {
@@ -160,7 +189,7 @@ function drawCatalog() {
   panel.querySelectorAll(".delete-row").forEach(button => button.addEventListener("click", async () => {
     const row = button.closest("tr");
     const label = row.querySelector(".row-name").value;
-    if (!window.confirm(`¿Eliminar “${label}”?`)) return;
+    if (!await confirmAction(`Se eliminará “${label}” de forma permanente.`, { title: "Eliminar opción", acceptLabel: "Eliminar" })) return;
     button.disabled = true;
     try { await api("delete", item.key, {}, row.dataset.id); await loadCatalog(item); showNotice("Opción eliminada."); }
     catch (error) { showNotice(error.message, "error"); button.disabled = false; }
@@ -270,20 +299,20 @@ function drawAudit(item) {
   const allVisibleSelected = rows.length > 0 && rows.every(row => auditState.selectedIds.has(auditId(row)));
   const colspan = headers.length + 2;
   panel.innerHTML = `<div class="catalog-heading"><div><p class="admin-eyebrow">AUDITORIA</p><h2>${escapeText(item.label)}</h2><p>${isSessions ? "Sesiones registradas por el padron." : "Altas, modificaciones, bajas y metadatos de archivos guardados desde que se habilito esta auditoria."}</p></div><span class="catalog-count">${auditState.total} registros</span></div>
-    <div class="audit-toolbar"><label for="auditDay">Filtrar por dia</label><input id="auditDay" type="date" value="${escapeText(auditState.day)}"><button id="auditApply" class="admin-primary" type="button">Aplicar</button><button id="auditClear" class="admin-small-button" type="button"${auditState.day ? "" : " disabled"}>Quitar filtro</button><button id="auditDeleteSelected" class="admin-small-button danger" type="button"${auditState.selectedIds.size ? "" : " disabled"}>Eliminar seleccionados</button></div>
+    <div class="audit-toolbar"><label for="auditDay">Filtrar por día</label><input id="auditDay" type="date" value="${escapeText(auditState.day)}"><label for="auditOperator">Operador</label><select id="auditOperator"><option value="">Todos los operadores</option>${auditState.operators.map(operator => `<option value="${escapeText(operator)}"${auditState.operator === operator ? " selected" : ""}>${escapeText(operator)}</option>`).join("")}</select><button id="auditApply" class="admin-primary" type="button">Aplicar filtros</button><button id="auditClear" class="admin-small-button" type="button"${auditState.day || auditState.operator ? "" : " disabled"}>Quitar filtros</button><button id="auditDeleteSelected" class="admin-small-button danger" type="button"${auditState.selectedIds.size ? "" : " disabled"}>Eliminar seleccionados</button></div>
     ${!isSessions && !rows.length ? `<div class="admin-readonly-note" role="note">El historial de cambios comienza desde la activacion de la auditoria.</div>` : ""}
     <div class="catalog-table-wrap"><table class="catalog-table"><thead><tr><th scope="col"><input id="auditSelectAll" type="checkbox"${allVisibleSelected ? " checked" : ""}${rows.length ? "" : " disabled"} aria-label="Seleccionar todos los registros visibles"></th>${headers.map(header => `<th scope="col">${header}</th>`).join("")}<th scope="col"><span class="visually-hidden">Acciones</span></th></tr></thead><tbody>${body || `<tr><td colspan="${colspan}">Todavia no hay registros.</td></tr>`}</tbody></table></div>
     <div class="audit-pagination"><span>Pagina ${auditState.page} de ${totalPages}</span><div><button id="auditPrevious" class="admin-small-button" type="button"${auditState.page <= 1 ? " disabled" : ""}>Anterior</button><button id="auditNext" class="admin-small-button" type="button"${auditState.page >= totalPages ? " disabled" : ""}>Siguiente</button></div></div>`;
 
   const reload = () => loadAudit(item);
-  panel.querySelector("#auditApply").addEventListener("click", () => { auditState.day = panel.querySelector("#auditDay").value; auditState.page = 1; auditState.selectedIds.clear(); reload(); });
-  panel.querySelector("#auditClear").addEventListener("click", () => { auditState.day = ""; auditState.page = 1; auditState.selectedIds.clear(); reload(); });
+  panel.querySelector("#auditApply").addEventListener("click", () => { auditState.day = panel.querySelector("#auditDay").value; auditState.operator = panel.querySelector("#auditOperator").value; auditState.page = 1; auditState.selectedIds.clear(); reload(); });
+  panel.querySelector("#auditClear").addEventListener("click", () => { auditState.day = ""; auditState.operator = ""; auditState.page = 1; auditState.selectedIds.clear(); reload(); });
   panel.querySelector("#auditPrevious").addEventListener("click", () => { auditState.page -= 1; auditState.selectedIds.clear(); reload(); });
   panel.querySelector("#auditNext").addEventListener("click", () => { auditState.page += 1; auditState.selectedIds.clear(); reload(); });
   panel.querySelector("#auditSelectAll").addEventListener("change", event => { rows.forEach(row => event.target.checked ? auditState.selectedIds.add(auditId(row)) : auditState.selectedIds.delete(auditId(row))); drawAudit(item); });
   panel.querySelectorAll(".audit-row-check").forEach(input => input.addEventListener("change", event => { if (event.target.checked) auditState.selectedIds.add(event.target.dataset.id); else auditState.selectedIds.delete(event.target.dataset.id); drawAudit(item); }));
   const deleteSelected = async ids => {
-    if (!ids.length || !window.confirm(`Eliminar ${ids.length === 1 ? "este registro" : `${ids.length} registros`}? Esta accion no se puede deshacer.`)) return;
+    if (!ids.length || !await confirmAction(`Se eliminará ${ids.length === 1 ? "este registro" : `${ids.length} registros`} de Supabase. Esta acción no se puede deshacer.`, { title: "Eliminar auditoría", acceptLabel: "Eliminar" })) return;
     try { await api("delete_audit_records", null, { auditType: item.view, ids }); auditState.selectedIds.clear(); await loadAudit(item); if (!rows.length && auditState.page > 1) { auditState.page -= 1; await loadAudit(item); } showNotice("Registros eliminados de Supabase."); }
     catch (error) { showNotice(error.message, "error"); }
   };
@@ -294,11 +323,14 @@ function drawAudit(item) {
 async function loadAudit(item) {
   const changedView = selected?.key !== item.key;
   selected = item;
-  if (changedView) auditState = { page: 1, pageSize: 25, total: 0, day: "", selectedIds: new Set() };
+  if (changedView) auditState = { page: 1, pageSize: 25, total: 0, day: "", operator: "", operators: [], selectedIds: new Set() };
   drawNav(search.value);
   panel.innerHTML = `<div class="admin-empty"><h2>Cargando auditoria...</h2></div>`;
   try {
-    const values = { page: auditState.page, pageSize: auditState.pageSize, day: auditState.day };
+    if (!auditState.operators.length) {
+      auditState.operators = await api("list_audit_operators", null, { auditType: item.view });
+    }
+    const values = { page: auditState.page, pageSize: auditState.pageSize, day: auditState.day, operator: auditState.operator };
     if (item.view === "sessions") {
       const result = await api("list_sessions", null, values);
       rows = result.data || []; auditState.total = result.count || 0;

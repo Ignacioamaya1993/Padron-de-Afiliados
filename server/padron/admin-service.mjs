@@ -127,7 +127,7 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     return data;
   }
 
-  function auditQuery(values, dateField, sortField) {
+  function auditQuery(values, dateField, sortField, operatorField) {
     const input = values && typeof values === "object" && !Array.isArray(values) ? values : {};
     const page = Number.isInteger(input.page) ? input.page : Number(input.page || 1);
     const pageSize = Number.isInteger(input.pageSize) ? input.pageSize : Number(input.pageSize || 25);
@@ -144,6 +144,10 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       params.set(dateField, `gte.${start}`);
       params.append(dateField, `lt.${next.toISOString()}`);
     }
+    if (input.operator) {
+      if (typeof input.operator !== "string" || input.operator.length > 320) throw new AdminError(400, "INVALID_VALUES");
+      params.set(operatorField, `eq.${input.operator}`);
+    }
     return { path: `${dateField === "inicio" ? "historial_sesiones" : "auditoria_eventos"}?${params}` };
   }
 
@@ -157,10 +161,16 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
   return async function manage({ accessToken, action, table, id, values }) {
     auditActor = await verifyAdmin(accessToken);
     if (action === "list_sessions") {
-      return databaseRequest(auditQuery(values, "inicio", "inicio").path, { withMeta: true, headers: { Prefer: "count=exact" } });
+      return databaseRequest(auditQuery(values, "inicio", "inicio", "email").path, { withMeta: true, headers: { Prefer: "count=exact" } });
     }
     if (action === "list_audit_events") {
-      return databaseRequest(auditQuery(values, "ocurrido_en", "ocurrido_en").path, { withMeta: true, headers: { Prefer: "count=exact" } });
+      return databaseRequest(auditQuery(values, "ocurrido_en", "ocurrido_en", "actor_email").path, { withMeta: true, headers: { Prefer: "count=exact" } });
+    }
+    if (action === "list_audit_operators") {
+      if (!values || !["sessions", "changes"].includes(values.auditType)) throw new AdminError(400, "INVALID_VALUES");
+      const field = values.auditType === "sessions" ? "email" : "actor_email";
+      const result = await databaseRequest(`${values.auditType === "sessions" ? "historial_sesiones" : "auditoria_eventos"}?${new URLSearchParams({ select: field, [`${field}`]: "not.is.null", order: `${field}.asc`, limit: "1000" })}`);
+      return [...new Set(result.map(row => row[field]).filter(value => typeof value === "string" && value.trim()))];
     }
     if (action === "delete_audit_records") {
       const ids = validAuditIds(values);
