@@ -71,11 +71,17 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     return { id: user.id, email: user.email.toLowerCase() };
   }
 
+  function parseContentRange(value, fallback = 0) {
+    const match = typeof value === "string" ? value.match(/\/(\d+)$/) : null;
+    return match ? Number(match[1]) : fallback;
+  }
+
   async function databaseRequest(path, options = {}) {
+    const { withMeta = false, ...requestOptions } = options;
     let response;
     try {
       response = await transport(`${SUPABASE_URL}/rest/v1/${path}`, {
-        ...options,
+        ...requestOptions,
         headers: {
           apikey: secret,
           Authorization: `Bearer ${secret}`,
@@ -86,7 +92,7 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
             "x-audit-actor-id": auditActor.id,
             "x-audit-actor-email": auditActor.email
           } : {}),
-          ...options.headers
+          ...requestOptions.headers
         },
         cache: "no-store",
         redirect: "error",
@@ -112,16 +118,56 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       if (databaseCode === "42501") throw new AdminError(503, "DATABASE_PERMISSION");
       throw new AdminError(400, "DATABASE_ERROR", { databaseCode: databaseCode || null });
     }
+    if (withMeta) {
+      return {
+        data,
+        count: parseContentRange(response.headers?.get?.("content-range"), Array.isArray(data) ? data.length : 0)
+      };
+    }
     return data;
+  }
+
+  function auditQuery(values, dateField, sortField) {
+    const input = values && typeof values === "object" && !Array.isArray(values) ? values : {};
+    const page = Number.isInteger(input.page) ? input.page : Number(input.page || 1);
+    const pageSize = Number.isInteger(input.pageSize) ? input.pageSize : Number(input.pageSize || 25);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new AdminError(400, "INVALID_VALUES");
+    const params = new URLSearchParams({
+      select: dateField === "inicio" ? "id,user_id,email,session_id,inicio,fin,ultima_actividad,motivo_cierre,navegador" : "id,accion,tabla,registro_id,actor_id,actor_email,ocurrido_en,datos_anteriores,datos_nuevos",
+      order: `${sortField}.desc`, limit: String(pageSize), offset: String((page - 1) * pageSize)
+    });
+    if (input.day) {
+      if (typeof input.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) throw new AdminError(400, "INVALID_VALUES");
+      const start = `${input.day}T00:00:00-03:00`;
+      const next = new Date(`${input.day}T00:00:00-03:00`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      params.set(dateField, `gte.${start}`);
+      params.append(dateField, `lt.${next.toISOString()}`);
+    }
+    return { path: `${dateField === "inicio" ? "historial_sesiones" : "auditoria_eventos"}?${params}` };
+  }
+
+  function validAuditIds(values) {
+    if (!values || typeof values !== "object" || Array.isArray(values) || !Array.isArray(values.ids) || !values.ids.length || values.ids.length > 100) throw new AdminError(400, "INVALID_VALUES");
+    const ids = [...new Set(values.ids.map(value => String(value)))];
+    if (ids.some(value => !/^\d+$/.test(value) || Number(value) <= 0 || !Number.isSafeInteger(Number(value)))) throw new AdminError(400, "INVALID_ID");
+    return ids;
   }
 
   return async function manage({ accessToken, action, table, id, values }) {
     auditActor = await verifyAdmin(accessToken);
     if (action === "list_sessions") {
-      return databaseRequest("historial_sesiones?select=id,user_id,email,session_id,inicio,fin,ultima_actividad,motivo_cierre,navegador&order=inicio.desc&limit=250");
+      return databaseRequest(auditQuery(values, "inicio", "inicio").path, { withMeta: true, headers: { Prefer: "count=exact" } });
     }
     if (action === "list_audit_events") {
-      return databaseRequest("auditoria_eventos?select=id,accion,tabla,registro_id,actor_id,actor_email,ocurrido_en,datos_anteriores,datos_nuevos&order=ocurrido_en.desc&limit=250");
+      return databaseRequest(auditQuery(values, "ocurrido_en", "ocurrido_en").path, { withMeta: true, headers: { Prefer: "count=exact" } });
+    }
+    if (action === "delete_audit_records") {
+      const ids = validAuditIds(values);
+      const auditTable = values.auditType === "sessions" ? "historial_sesiones" : values.auditType === "changes" ? "auditoria_eventos" : null;
+      if (!auditTable) throw new AdminError(400, "INVALID_VALUES");
+      await databaseRequest(`${auditTable}?${new URLSearchParams({ id: `in.(${ids.join(",")})` })}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      return { ok: true, deleted: ids.length };
     }
     if (action === "list_reference_labels") {
       const referenceTables = [

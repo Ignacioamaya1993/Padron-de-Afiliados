@@ -151,6 +151,14 @@ body.admin-page {
 .audit-after::before { content: "Ahora: "; }
 .audit-attachment { margin: 0 0 9px; padding: 9px 10px; border: 1px solid #d3e5eb; border-radius: 6px; background: #f2f8fa; color: #344f62; font-size: 12px; }
 .audit-attachment a { margin-left: 7px; color: var(--admin-blue-dark); font-weight: 650; }
+.audit-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; margin: 0 0 16px; padding: 13px 15px; border: 1px solid var(--admin-line); border-radius: 9px; background: var(--admin-white); }
+.audit-toolbar label { display: grid; gap: 5px; color: var(--admin-body); font-size: 12px; font-weight: 650; }
+.audit-toolbar input[type=date] { min-height: 40px; padding: 8px 10px; border: 1px solid #cbd6e0; border-radius: 7px; color: var(--admin-ink); font: inherit; }
+.audit-toolbar .danger { margin-left: auto; }
+.audit-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 13px; color: var(--admin-muted); font-size: 12px; }
+.audit-pagination > div { display: flex; gap: 8px; }
+.catalog-table th:first-child, .catalog-table td:first-child { width: 42px; text-align: center; }
+.catalog-table input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(--admin-blue); }
 .catalog-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
 .admin-small-button { min-height: 34px; padding: 0 11px; }
 .admin-small-button.danger { border-color: #e3c5c3; color: #8d302c; }
@@ -224,6 +232,11 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
   .audit-change-field { grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr); gap: 5px; padding: 7px; }
   .catalog-actions { gap: 6px; }
   .admin-small-button { padding: 0 8px; }
+  .audit-toolbar { align-items: stretch; }
+  .audit-toolbar label, .audit-toolbar input[type=date], .audit-toolbar button { width: 100%; }
+  .audit-toolbar .danger { margin-left: 0; }
+  .audit-pagination { align-items: stretch; flex-direction: column; }
+  .audit-pagination > div { justify-content: space-between; }
 }
 @media (max-width: 380px) {
   .admin-topbar { align-items: flex-start; }

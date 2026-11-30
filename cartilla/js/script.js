@@ -139,7 +139,7 @@ function renderProfessionals() {
                     : ''}
             </td>
             <td>${escapeHtml(professional.address || '')}
-                ${professional.address ? '<a class="table-maps-link" href="' + escapeHtml(getMapsUrl(professional)) + '" target="_blank" rel="noopener noreferrer" aria-label="Ver ubicaci&#243;n de ' + escapeHtml(professional.name || 'profesional') + ' en Google Maps">Ver en Google Maps &#8599;</a>' : ''}
+                ${professional.address ? '<a class="table-maps-link" href="' + escapeHtml(getMapsUrl(professional)) + '" target="_blank" rel="noopener noreferrer" aria-label="Ver ubicaci&#243;n de ' + escapeHtml(professional.name || 'profesional') + ' en Google Maps"><img src="img/maps.png" alt="" aria-hidden="true"><span>Ver en Google Maps</span><span class="maps-external" aria-hidden="true">↗</span></a>' : ''}
             </td>
             <td>${escapeHtml(professional.city || '')}</td>
             <td>${escapeHtml(professional.phone || '')}</td>
@@ -213,7 +213,7 @@ function showProfessionalDetails(professional) {
                     ${escapeHtml(phone)}
                 </p>
 
-                ${professional.address ? '<a class="maps-link" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(getMapsUrl(professional)) + '">Ver en Google Maps ↗<small>Se abre en una nueva pestaña</small></a>' : ''}
+                ${professional.address ? '<a class="maps-link" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(getMapsUrl(professional)) + '"><img src="img/maps.png" alt="" aria-hidden="true"><span class="maps-link-copy"><strong>Ver en Google Maps</strong><small>Se abre en una pestaña nueva</small></span><span class="maps-external" aria-hidden="true">↗</span></a>' : ''}
 
                 ${digitalCertificate ? `
                     <p class="digital-certificate-badge">
@@ -279,4 +279,3 @@ digitalCertificateFilter.addEventListener('click', () => {
     document.getElementById('prevPage').addEventListener('click', () => changePage(-1));
     document.getElementById('nextPage').addEventListener('click', () => changePage(1));
 });
-
