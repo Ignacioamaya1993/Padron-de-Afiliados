@@ -1,0 +1,246 @@
+const ADMIN_EMAIL = "ignacioamaya04@gmail.com";
+const SUPABASE_URL = "https://vzqduywffrzhcrjtercs.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_SWACMtwkxQ58dhDSwFSofA_ZfEe6HIt";
+
+export const CATALOGS = {
+  planes: { label: "Planes", fields: ["nombre", "activo"], idType: "uuid" },
+  categorias: { label: "Categorías", fields: ["nombre", "activo"], idType: "uuid" },
+  parentescos: { label: "Parentescos", fields: ["nombre", "es_titular"], idType: "uuid" },
+  localidades: { label: "Localidades", fields: ["nombre"], idType: "uuid" },
+  grupo_sanguineo: {
+    label: "Grupos sanguíneos",
+    fields: ["nombre"],
+    idType: "uuid",
+    maxNameLength: 3,
+  },
+  tipo_medicamentos: { label: "Tipos de medicamentos", fields: ["nombre"] },
+  tipo_material_ortopedico: { label: "Tipos de materiales ortopédicos", fields: ["nombre"] },
+  tipo_practicasxreintegro: { label: "Tipos de prácticas por reintegro", fields: ["nombre"] },
+  tipoequipo_oxigenoterapia: { label: "Equipos de oxigenoterapia", fields: ["nombre"] },
+  tipo_atencion_domiciliaria: { label: "Tipos de atención domiciliaria", fields: ["nombre"] },
+  tipo_derivaciones: { label: "Tipos de derivación", fields: ["nombre"] },
+  tipo_expediente_discapacidad: { label: "Tipos de expediente de discapacidad", fields: ["nombre"] },
+  tipo_internaciones: { label: "Tipos de internación", fields: ["nombre"] },
+  lugar_internaciones: { label: "Lugares de internación", fields: ["nombre"] }
+};
+
+export class AdminError extends Error {
+  constructor(status, code, metadata = {}) {
+    super(code);
+    this.status = status;
+    this.code = code;
+    Object.assign(this, metadata);
+  }
+}
+
+function parseResponseBody(response) {
+  return response.text().then(text => {
+    if (!text) return null;
+    try { return JSON.parse(text); } catch { return null; }
+  });
+}
+
+export function createAdminService({ env = process.env, transport = fetch } = {}) {
+  const secret = env.PADRON_SUPABASE_SECRET_KEY;
+  let auditActor = null;
+
+  async function verifyAdmin(accessToken) {
+    if (!accessToken || !secret?.startsWith("sb_secret_")) {
+      throw new AdminError(503, "SERVICE_UNAVAILABLE");
+    }
+
+    let response;
+    try {
+      response = await transport(`${SUPABASE_URL}/auth/v1/user`, {
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${accessToken}`
+        },
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(8000)
+      });
+    } catch {
+      throw new AdminError(503, "SERVICE_UNAVAILABLE");
+    }
+
+    const user = await parseResponseBody(response);
+    if (!response.ok || user?.email?.toLowerCase() !== ADMIN_EMAIL) {
+      throw new AdminError(403, "FORBIDDEN");
+    }
+    return { id: user.id, email: user.email.toLowerCase() };
+  }
+
+  function parseContentRange(value, fallback = 0) {
+    const match = typeof value === "string" ? value.match(/\/(\d+)$/) : null;
+    return match ? Number(match[1]) : fallback;
+  }
+
+  async function databaseRequest(path, options = {}) {
+    const { withMeta = false, ...requestOptions } = options;
+    let response;
+    try {
+      response = await transport(`${SUPABASE_URL}/rest/v1/${path}`, {
+        ...requestOptions,
+        headers: {
+          apikey: secret,
+          Authorization: `Bearer ${secret}`,
+          "Content-Type": "application/json",
+          "Accept-Profile": "public",
+          "Content-Profile": "public",
+          ...(auditActor ? {
+            "x-audit-actor-id": auditActor.id,
+            "x-audit-actor-email": auditActor.email
+          } : {}),
+          ...requestOptions.headers
+        },
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch {
+      throw new AdminError(503, "SERVICE_UNAVAILABLE");
+    }
+
+    const data = await parseResponseBody(response);
+    if (!response.ok) {
+      const databaseCode = typeof data?.code === "string" ? data.code : "";
+      console.error("Admin catalog database request failed", {
+        status: response.status,
+        code: databaseCode || "unknown"
+      });
+      if (databaseCode === "23505") throw new AdminError(409, "DUPLICATE_NAME");
+      if (databaseCode === "23503") throw new AdminError(409, "IN_USE");
+      if (databaseCode === "22001") throw new AdminError(400, "INVALID_NAME_LENGTH");
+      if (["22P02", "23502", "23514"].includes(databaseCode)) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+      if (databaseCode === "42501") throw new AdminError(503, "DATABASE_PERMISSION");
+      throw new AdminError(400, "DATABASE_ERROR", { databaseCode: databaseCode || null });
+    }
+    if (withMeta) {
+      return {
+        data,
+        count: parseContentRange(response.headers?.get?.("content-range"), Array.isArray(data) ? data.length : 0)
+      };
+    }
+    return data;
+  }
+
+  function auditQuery(values, dateField, sortField) {
+    const input = values && typeof values === "object" && !Array.isArray(values) ? values : {};
+    const page = Number.isInteger(input.page) ? input.page : Number(input.page || 1);
+    const pageSize = Number.isInteger(input.pageSize) ? input.pageSize : Number(input.pageSize || 25);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new AdminError(400, "INVALID_VALUES");
+    const params = new URLSearchParams({
+      select: dateField === "inicio" ? "id,user_id,email,session_id,inicio,fin,ultima_actividad,motivo_cierre,navegador" : "id,accion,tabla,registro_id,actor_id,actor_email,ocurrido_en,datos_anteriores,datos_nuevos",
+      order: `${sortField}.desc`, limit: String(pageSize), offset: String((page - 1) * pageSize)
+    });
+    if (input.day) {
+      if (typeof input.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) throw new AdminError(400, "INVALID_VALUES");
+      const start = `${input.day}T00:00:00-03:00`;
+      const next = new Date(`${input.day}T00:00:00-03:00`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      params.set(dateField, `gte.${start}`);
+      params.set(`${dateField}.lt`, next.toISOString());
+    }
+    return { path: `${dateField === "inicio" ? "historial_sesiones" : "auditoria_eventos"}?${params}` };
+  }
+
+  function validAuditIds(values) {
+    if (!values || typeof values !== "object" || Array.isArray(values) || !Array.isArray(values.ids) || !values.ids.length || values.ids.length > 100) throw new AdminError(400, "INVALID_VALUES");
+    const ids = [...new Set(values.ids.map(value => String(value)))];
+    if (ids.some(value => !/^\d+$/.test(value) || Number(value) <= 0 || !Number.isSafeInteger(Number(value)))) throw new AdminError(400, "INVALID_ID");
+    return ids;
+  }
+
+  return async function manage({ accessToken, action, table, id, values }) {
+    auditActor = await verifyAdmin(accessToken);
+    if (action === "list_sessions") {
+      return databaseRequest(auditQuery(values, "inicio", "inicio").path, { withMeta: true, headers: { Prefer: "count=exact" } });
+    }
+    if (action === "list_audit_events") {
+      return databaseRequest(auditQuery(values, "ocurrido_en", "ocurrido_en").path, { withMeta: true, headers: { Prefer: "count=exact" } });
+    }
+    if (action === "delete_audit_records") {
+      const ids = validAuditIds(values);
+      const auditTable = values.auditType === "sessions" ? "historial_sesiones" : values.auditType === "changes" ? "auditoria_eventos" : null;
+      if (!auditTable) throw new AdminError(400, "INVALID_VALUES");
+      await databaseRequest(`${auditTable}?${new URLSearchParams({ id: `in.(${ids.join(",")})` })}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+      return { ok: true, deleted: ids.length };
+    }
+    if (action === "list_reference_labels") {
+      const referenceTables = [
+        "planes", "categorias", "parentescos", "localidades", "grupo_sanguineo", "tipo_medicamentos",
+        "tipo_material_ortopedico", "tipo_practicasxreintegro", "tipoequipo_oxigenoterapia",
+        "tipo_atencion_domiciliaria", "tipo_derivaciones", "tipo_expediente_discapacidad",
+        "tipo_internaciones", "lugar_internaciones"
+      ];
+      const entries = await Promise.all(referenceTables.map(async referenceTable => [
+        referenceTable,
+        await databaseRequest(`${referenceTable}?select=id,nombre&order=nombre.asc`)
+      ]));
+      return Object.fromEntries(entries);
+    }
+    const catalog = CATALOGS[table];
+    if (!catalog) throw new AdminError(400, "INVALID_CATALOG");
+
+    const fields = catalog.fields;
+    if (action === "list") {
+      return databaseRequest(`${table}?select=*&order=nombre.asc`);
+    }
+    if (catalog.readOnly) throw new AdminError(409, "READ_ONLY_CATALOG");
+
+    if (!["create", "update", "delete"].includes(action)) {
+      throw new AdminError(400, "INVALID_ACTION");
+    }
+    if (action !== "create") {
+      const validId = catalog.idType === "uuid"
+        ? typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+        : Number.isSafeInteger(Number(id)) && Number(id) > 0;
+      if (!validId) throw new AdminError(400, "INVALID_ID");
+    }
+
+    if (action === "delete") {
+      await databaseRequest(`${table}?id=eq.${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Prefer: "return=minimal" }
+      });
+      return { ok: true };
+    }
+
+    if (!values || typeof values !== "object" || Array.isArray(values)) {
+      throw new AdminError(400, "INVALID_VALUES");
+    }
+    const payload = {};
+    for (const field of fields) {
+      if (field === "nombre") {
+        const value = typeof values.nombre === "string" ? values.nombre.trim() : "";
+        if (!value) throw new AdminError(400, "INVALID_NAME");
+        if (value.length > (catalog.maxNameLength || 120)) {
+          throw new AdminError(400, "INVALID_NAME_LENGTH");
+        }
+        payload.nombre = value;
+      } else if (field in values) {
+        if (typeof values[field] !== "boolean") throw new AdminError(400, "INVALID_VALUES");
+        payload[field] = values[field];
+      }
+    }
+
+    if (action === "create") {
+      await databaseRequest(table, {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(payload)
+      });
+    } else {
+      await databaseRequest(`${table}?id=eq.${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(payload)
+      });
+    }
+    return { ok: true };
+  };
+}
+
