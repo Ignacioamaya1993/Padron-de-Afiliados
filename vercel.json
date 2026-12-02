@@ -48,11 +48,6 @@
   ],
   "redirects": [
     {
-      "source": "/(.*)",
-      "destination": "https://www.afiliadoslyf-olav.com.ar/cartilla/index.html",
-      "permanent": true
-    },
-    {
       "source": "/cartilla",
       "destination": "/cartilla/",
       "permanent": false
