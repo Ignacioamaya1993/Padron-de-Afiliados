@@ -21,7 +21,10 @@ const messages = {
   USER_NOT_FOUND: "No se encontró el usuario solicitado.",
   EMAIL_IN_USE: "Ese email ya está asociado a otra cuenta.",
   USERNAME_IN_USE: "Ese nombre de usuario ya está en uso.",
-  PROTECTED_ADMIN: "No se puede desactivar a un administrador principal.",
+  SUPER_ADMIN_REQUIRED: "Solo un superadministrador puede asignar o quitar ese rol.",
+  ADMIN_DEMOTION_FORBIDDEN: "Un administrador no puede quitarle el rol a otro administrador.",
+  PROTECTED_SUPER_ADMIN: "El superadministrador principal no puede ser desactivado.",
+  INVALID_ROLE_CHANGE: "Un superadministrador debe conservar también el rol de administrador o quitar ambos roles.",
   USER_UPDATE_FAILED: "No se pudo actualizar la cuenta de autenticación.",
   USER_CREATE_FAILED: "No se pudo vincular la cuenta de autenticación con su perfil. Intentá nuevamente.",
   USER_SYNC_FAILED: "La autenticación se actualizó, pero no se pudo sincronizar el perfil del usuario. Volvé a guardar para reintentar."

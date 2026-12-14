@@ -1,7 +1,7 @@
 import { supabase } from "./supabase.js";
 
-const ADMIN_EMAILS = new Set([
-  "ignacioamaya04@gmail.com",
+const SUPER_ADMIN_EMAIL = "ignacioamaya04@gmail.com";
+const BOOTSTRAP_ADMIN_EMAILS = new Set([
   "npagano@obra-social.local",
   "pfernandezmaceo@gmail.com"
 ]);
@@ -62,6 +62,7 @@ const search = document.getElementById("catalogSearch");
 let selected = null;
 let rows = [];
 let referenceLabels = {};
+let currentIsSuperAdmin = false;
 let auditState = { page: 1, pageSize: 25, total: 0, day: "", operator: "", operators: [], selectedIds: new Set() };
 const auditViews = [
   { key: "audit_sessions", label: "Inicios de sesión", view: "sessions" },
@@ -71,6 +72,17 @@ const usersView = { key: "users", label: "Usuarios" };
 
 function escapeText(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+
+function userRoles(user) {
+  const email = user?.email?.toLowerCase();
+  const appMetadata = user?.app_metadata || {};
+  const isSuperAdmin = email === SUPER_ADMIN_EMAIL || appMetadata.padron_superadmin === true;
+  return {
+    isSuperAdmin,
+    isAdmin: isSuperAdmin || appMetadata.padron_admin === true ||
+      (BOOTSTRAP_ADMIN_EMAILS.has(email) && appMetadata.padron_admin !== false)
+  };
 }
 
 function showNotice(message, kind = "success") {
@@ -253,8 +265,9 @@ async function loadCatalog(item) {
 function drawUsers() {
   const cards = rows.map(user => {
     const notifications = Array.isArray(user.notificaciones) ? user.notificaciones : [];
-    const isBootstrapAdmin = ADMIN_EMAILS.has(user.email?.toLowerCase());
-    const adminLabel = isBootstrapAdmin ? "Administrador principal" : user.is_admin ? "Administrador" : "Usuario";
+    const isOwner = user.email?.toLowerCase() === SUPER_ADMIN_EMAIL;
+    const adminLabel = user.is_superadmin ? "Superadministrador" : user.is_admin ? "Administrador" : "Usuario";
+    const canChangeAdmin = currentIsSuperAdmin || !user.is_admin;
     return `<details class="user-card"${user.auth_user_id === drawUsers.expandedId ? " open" : ""} data-user-id="${escapeText(user.auth_user_id)}">
       <summary class="user-card-summary">
         <span class="user-card-identity"><strong>${escapeText(user.nombre_completo || user.email)}</strong><small>${escapeText(user.email)}</small></span>
@@ -269,7 +282,13 @@ function drawUsers() {
           <label>Nombre completo<input name="nombre_completo" type="text" value="${escapeText(user.nombre_completo)}" maxlength="160" autocomplete="name" required></label>
           <label>Nueva contraseña<input name="password" type="password" minlength="6" maxlength="128" autocomplete="new-password" placeholder="Dejar en blanco para mantenerla"></label>
         </div>
-        <label class="user-admin-toggle"><input name="is_admin" type="checkbox"${user.is_admin ? " checked" : ""}${isBootstrapAdmin ? " disabled" : ""}><span>${isBootstrapAdmin ? "Administrador principal (no se puede desactivar)" : "Administrador"}</span></label>
+        <div class="user-role-controls">
+          <label class="user-admin-toggle"><input name="is_admin" type="checkbox"${user.is_admin ? " checked" : ""}${canChangeAdmin && !isOwner ? "" : " disabled"}><span>${isOwner ? "Administrador permanente" : "Administrador"}</span></label>
+          ${currentIsSuperAdmin
+            ? `<label class="user-admin-toggle"><input name="is_superadmin" type="checkbox"${user.is_superadmin ? " checked" : ""}${isOwner ? " disabled" : ""}><span>${isOwner ? "Superadministrador permanente" : "Superadministrador"}</span></label>`
+            : `<p class="user-role-note">Solo un superadministrador puede asignar o quitar el rol de superadministrador.</p>`}
+          ${!currentIsSuperAdmin && user.is_admin && !isOwner ? `<p class="user-role-note">Solo un superadministrador puede quitar el rol de administrador a otro administrador.</p>` : ""}
+        </div>
         <fieldset class="user-notifications"><legend>Notificaciones visibles</legend>
           <div class="user-notification-options">${USER_NOTIFICATIONS.map(notification => `<label><input type="checkbox" name="notificaciones" value="${escapeText(notification)}"${notifications.includes(notification) ? " checked" : ""}><span>${escapeText(notificationLabels[notification])}</span></label>`).join("")}</div>
         </fieldset>
@@ -289,7 +308,10 @@ function drawUsers() {
           <label>Usuario<input name="username" type="text" maxlength="80" autocomplete="off" required></label>
           <label>Nombre completo<input name="nombre_completo" type="text" maxlength="160" autocomplete="name" required></label>
         </div>
-        <label class="user-admin-toggle"><input name="is_admin" type="checkbox"><span>Administrador</span></label>
+        <div class="user-role-controls">
+          <label class="user-admin-toggle"><input name="is_admin" type="checkbox"><span>Administrador</span></label>
+          ${currentIsSuperAdmin ? `<label class="user-admin-toggle"><input name="is_superadmin" type="checkbox"><span>Superadministrador</span></label>` : ""}
+        </div>
         <fieldset class="user-notifications"><legend>Notificaciones visibles (opcional)</legend>
           <div class="user-notification-options">${notificationOptions}</div>
           <p class="admin-note">Si todavía no están definidas, podés dejar todas sin seleccionar y asignarlas después.</p>
@@ -310,6 +332,7 @@ function drawUsers() {
       is_admin: form.elements.is_admin.checked,
       notificaciones: [...form.querySelectorAll('input[name="notificaciones"]:checked')].map(input => input.value)
     };
+    if (currentIsSuperAdmin) values.is_superadmin = form.elements.is_superadmin.checked;
     if (password) values.password = password;
     submit.disabled = true;
     try {
@@ -322,7 +345,27 @@ function drawUsers() {
     }
   }));
 
-  panel.querySelector("#userCreateForm").addEventListener("submit", async event => {
+  panel.querySelectorAll(".user-edit-form").forEach(form => {
+    const adminInput = form.elements.is_admin;
+    const superAdminInput = form.elements.is_superadmin;
+    superAdminInput?.addEventListener("change", () => {
+      if (superAdminInput.checked) adminInput.checked = true;
+    });
+    adminInput.addEventListener("change", () => {
+      if (!adminInput.checked && superAdminInput) superAdminInput.checked = false;
+    });
+  });
+
+  const createForm = panel.querySelector("#userCreateForm");
+  const createAdminInput = createForm.elements.is_admin;
+  const createSuperAdminInput = createForm.elements.is_superadmin;
+  createSuperAdminInput?.addEventListener("change", () => {
+    if (createSuperAdminInput.checked) createAdminInput.checked = true;
+  });
+  createAdminInput.addEventListener("change", () => {
+    if (!createAdminInput.checked && createSuperAdminInput) createSuperAdminInput.checked = false;
+  });
+  createForm.addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const submit = form.querySelector("button[type=submit]");
@@ -334,6 +377,7 @@ function drawUsers() {
       is_admin: form.elements.is_admin.checked,
       notificaciones: [...form.querySelectorAll('input[name="notificaciones"]:checked')].map(input => input.value)
     };
+    if (currentIsSuperAdmin) values.is_superadmin = form.elements.is_superadmin.checked;
     submit.disabled = true;
     try {
       await api("create_user", null, values);
@@ -509,9 +553,11 @@ document.getElementById("adminLogout").addEventListener("click", async () => {
 });
 
 const { data: { user }, error } = await supabase.auth.getUser();
-if (error || !ADMIN_EMAILS.has(user?.email?.toLowerCase())) {
+const roles = userRoles(user);
+if (error || !roles.isAdmin) {
   window.location.replace(user ? "/pages/padron.html" : "/pages/login.html");
 } else {
+  currentIsSuperAdmin = roles.isSuperAdmin;
   document.getElementById("adminEmail").textContent = user.email;
   drawNav();
 }

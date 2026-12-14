@@ -22,7 +22,10 @@ function json(data, status = 200) {
 
 function setup({
   adminEmail = "ignacioamaya04@gmail.com",
-  adminMetadata = {}
+  adminMetadata = {},
+  managedAuthEmail = oldEmail,
+  managedAuthMetadata = { provider: "email", padron_admin: false, padron_superadmin: false },
+  listedAdminMetadata = { padron_admin: true, padron_superadmin: false }
 } = {}) {
   const calls = [];
   const transport = async (url, options = {}) => {
@@ -34,8 +37,8 @@ function setup({
       return json({
         users: [{
           id: managedUserId,
-          email: oldEmail,
-          app_metadata: { padron_admin: true }
+          email: managedAuthEmail,
+          app_metadata: listedAdminMetadata
         }],
         nextPage: null
       });
@@ -47,8 +50,8 @@ function setup({
       if (options.method === "GET") {
         return json({
           id: managedUserId,
-          email: oldEmail,
-          app_metadata: { provider: "email", padron_admin: false }
+          email: managedAuthEmail,
+          app_metadata: managedAuthMetadata
         });
       }
       return json({ id: managedUserId });
@@ -103,6 +106,22 @@ test("rechaza administradores que no están habilitados", async () => {
   assert.equal(calls.some(call => call.url.includes("/rest/v1/")), false);
 });
 
+test("un administrador inicial deja de tener acceso si se le quita el rol", async () => {
+  const { calls, manage } = setup({
+    adminEmail: "pfernandezmaceo@gmail.com",
+    adminMetadata: { padron_admin: false }
+  });
+
+  await assert.rejects(
+    manage({
+      accessToken: "fake-access-token",
+      action: "list_users"
+    }),
+    error => error instanceof AdminError && error.code === "FORBIDDEN"
+  );
+  assert.equal(calls.some(call => call.url.includes("/rest/v1/")), false);
+});
+
 test("admin habilitado por app_metadata puede administrar usuarios", async () => {
   const { manage } = setup({
     adminEmail: "otra-persona@example.invalid",
@@ -142,7 +161,7 @@ test("actualizar usuario sincroniza email de Auth, perfil y contraseña", async 
     email: values.email,
     email_confirm: true,
     password: values.password,
-    app_metadata: { provider: "email", padron_admin: true }
+    app_metadata: { provider: "email", padron_admin: true, padron_superadmin: false }
   });
   assert.deepEqual(JSON.parse(profileUpdate.options.body), {
     email: values.email,
@@ -175,7 +194,7 @@ test("crear usuario enlaza Auth y perfil y permite no asignar notificaciones", a
     email: values.email,
     password: values.password,
     email_confirm: true,
-    app_metadata: { padron_admin: true }
+    app_metadata: { padron_admin: true, padron_superadmin: false }
   });
   assert.deepEqual(JSON.parse(profileCreate.options.body), {
     email: values.email,
@@ -183,6 +202,106 @@ test("crear usuario enlaza Auth y perfil y permite no asignar notificaciones", a
     nombre_completo: values.nombre_completo,
     notificaciones: [],
     auth_user_id: managedUserId
+  });
+});
+
+test("un administrador no puede quitarle el rol a otro administrador", async () => {
+  const { calls, manage } = setup({
+    adminEmail: "npagano@obra-social.local",
+    managedAuthMetadata: { provider: "email", padron_admin: true, padron_superadmin: false }
+  });
+
+  await assert.rejects(
+    manage({
+      accessToken: "fake-access-token",
+      action: "update_user",
+      id: managedUserId,
+      values: {
+        email: oldEmail,
+        username: "usuario",
+        nombre_completo: "Nombre",
+        notificaciones: [],
+        is_admin: false
+      }
+    }),
+    error => error instanceof AdminError && error.code === "ADMIN_DEMOTION_FORBIDDEN"
+  );
+  assert.equal(calls.some(call => call.options.method === "PUT"), false);
+});
+
+test("el superadministrador puede quitar el rol de administrador", async () => {
+  const { calls, manage } = setup({
+    managedAuthMetadata: { provider: "email", padron_admin: true, padron_superadmin: false }
+  });
+
+  await manage({
+    accessToken: "fake-access-token",
+    action: "update_user",
+    id: managedUserId,
+    values: {
+      email: oldEmail,
+      username: "usuario",
+      nombre_completo: "Nombre",
+      notificaciones: [],
+      is_admin: false
+    }
+  });
+
+  const authUpdate = calls.find(call => call.options.method === "PUT");
+  assert.deepEqual(JSON.parse(authUpdate.options.body).app_metadata, {
+    provider: "email",
+    padron_admin: false,
+    padron_superadmin: false
+  });
+});
+
+test("solo el superadministrador puede asignar superadministradores", async () => {
+  const { calls, manage } = setup({
+    adminEmail: "pfernandezmaceo@gmail.com",
+    adminMetadata: { padron_admin: true }
+  });
+
+  await assert.rejects(
+    manage({
+      accessToken: "fake-access-token",
+      action: "update_user",
+      id: managedUserId,
+      values: {
+        email: oldEmail,
+        username: "usuario",
+        nombre_completo: "Nombre",
+        notificaciones: [],
+        is_admin: true,
+        is_superadmin: true
+      }
+    }),
+    error => error instanceof AdminError && error.code === "SUPER_ADMIN_REQUIRED"
+  );
+  assert.equal(calls.some(call => call.options.method === "PUT"), false);
+});
+
+test("el superadministrador puede asignar el rol de superadministrador", async () => {
+  const { calls, manage } = setup();
+
+  await manage({
+    accessToken: "fake-access-token",
+    action: "update_user",
+    id: managedUserId,
+    values: {
+      email: oldEmail,
+      username: "usuario",
+      nombre_completo: "Nombre",
+      notificaciones: [],
+      is_admin: true,
+      is_superadmin: true
+    }
+  });
+
+  const authUpdate = calls.find(call => call.options.method === "PUT");
+  assert.deepEqual(JSON.parse(authUpdate.options.body).app_metadata, {
+    provider: "email",
+    padron_admin: true,
+    padron_superadmin: true
   });
 });
 

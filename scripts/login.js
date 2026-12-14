@@ -2,11 +2,20 @@
 import { login } from "./auth.js";
 import { supabase } from "./supabase.js";
 
-const ADMIN_EMAILS = new Set([
-  "ignacioamaya04@gmail.com",
+const SUPER_ADMIN_EMAIL = "ignacioamaya04@gmail.com";
+const BOOTSTRAP_ADMIN_EMAILS = new Set([
   "npagano@obra-social.local",
   "pfernandezmaceo@gmail.com"
 ]);
+
+function isAdminUser(user) {
+  const email = user?.email?.toLowerCase();
+  const appMetadata = user?.app_metadata || {};
+  return email === SUPER_ADMIN_EMAIL ||
+    appMetadata.padron_admin === true ||
+    appMetadata.padron_superadmin === true ||
+    (BOOTSTRAP_ADMIN_EMAILS.has(email) && appMetadata.padron_admin !== false);
+}
 const emailInput = document.getElementById("email");
 const passwordInput = document.getElementById("password");
 const loginBtn = document.getElementById("loginBtn");
@@ -67,7 +76,7 @@ async function verificarSesionExistente() {
 
     if (permitida) {
       const { data: { user } } = await supabase.auth.getUser();
-      window.location.href = ADMIN_EMAILS.has(user?.email?.toLowerCase())
+      window.location.href = isAdminUser(user)
         ? "/pages/admin.html"
         : "/pages/padron.html";
       return;
@@ -118,7 +127,7 @@ try {
     await login(identificador, password);
 
     const { data: { user } } = await supabase.auth.getUser();
-    if (ADMIN_EMAILS.has(user?.email?.toLowerCase())) {
+    if (isAdminUser(user)) {
       if (ventanaAdmin && !ventanaAdmin.closed) {
         ventanaAdmin.location.replace("/pages/admin.html");
       } else {

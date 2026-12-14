@@ -1,5 +1,5 @@
-const ADMIN_EMAILS = new Set([
-  "ignacioamaya04@gmail.com",
+const SUPER_ADMIN_EMAIL = "ignacioamaya04@gmail.com";
+const BOOTSTRAP_ADMIN_EMAILS = new Set([
   "npagano@obra-social.local",
   "pfernandezmaceo@gmail.com"
 ]);
@@ -20,6 +20,16 @@ const USER_NOTIFICATIONS = [
   "Insumo de diabetes"
 ];
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function userRoles(user) {
+  const email = typeof user?.email === "string" ? user.email.toLowerCase() : "";
+  const appMetadata = user?.app_metadata || {};
+  const isSuperAdmin = email === SUPER_ADMIN_EMAIL || appMetadata.padron_superadmin === true;
+  const isAdmin = isSuperAdmin ||
+    appMetadata.padron_admin === true ||
+    (BOOTSTRAP_ADMIN_EMAILS.has(email) && appMetadata.padron_admin !== false);
+  return { isAdmin, isSuperAdmin };
+}
 
 export const CATALOGS = {
   planes: { label: "Planes", fields: ["nombre", "activo"], idType: "uuid" },
@@ -84,12 +94,11 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     }
 
     const user = await parseResponseBody(response);
-    if (!response.ok ||
-        (!ADMIN_EMAILS.has(user?.email?.toLowerCase()) &&
-          user?.app_metadata?.padron_admin !== true)) {
+    const roles = userRoles(user);
+    if (!response.ok || !roles.isAdmin) {
       throw new AdminError(403, "FORBIDDEN");
     }
-    return { id: user.id, email: user.email.toLowerCase() };
+    return { id: user.id, email: user.email.toLowerCase(), ...roles };
   }
 
   async function authAdminRequest(path, { method = "GET", payload } = {}) {
@@ -250,18 +259,22 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       const authById = new Map(authUsers.map(user => [user.id, user]));
       return users.map(user => {
         const authUser = authById.get(user.auth_user_id);
+        const roles = userRoles(authUser);
         return {
           ...user,
           email: authUser?.email || user.email,
-          is_admin: ADMIN_EMAILS.has(authUser?.email?.toLowerCase()) ||
-            authUser?.app_metadata?.padron_admin === true
+          is_admin: roles.isAdmin,
+          is_superadmin: roles.isSuperAdmin
         };
       });
     }
     if (action === "create_user") {
       if (!values || typeof values !== "object" || Array.isArray(values) ||
-          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password", "is_admin"].includes(key))) {
+          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password", "is_admin", "is_superadmin"].includes(key))) {
         throw new AdminError(400, "INVALID_VALUES");
+      }
+      if (Object.hasOwn(values, "is_superadmin") && !auditActor.isSuperAdmin) {
+        throw new AdminError(403, "SUPER_ADMIN_REQUIRED");
       }
       const email = typeof values.email === "string" ? values.email.trim().toLowerCase() : "";
       const username = typeof values.username === "string" ? values.username.trim() : "";
@@ -269,6 +282,7 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       const password = values.password;
       const notifications = values.notificaciones === undefined ? [] : values.notificaciones;
       const isAdmin = values.is_admin === undefined ? false : values.is_admin;
+      const isSuperAdmin = values.is_superadmin === undefined ? false : values.is_superadmin;
       if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         throw new AdminError(400, "INVALID_EMAIL");
       }
@@ -279,6 +293,7 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
         throw new AdminError(400, "INVALID_PASSWORD");
       }
       if (typeof isAdmin !== "boolean") throw new AdminError(400, "INVALID_VALUES");
+      if (typeof isSuperAdmin !== "boolean") throw new AdminError(400, "INVALID_VALUES");
       if (!Array.isArray(notifications) || notifications.length > USER_NOTIFICATIONS.length ||
           notifications.some(value => typeof value !== "string" || !USER_NOTIFICATIONS.includes(value)) ||
           new Set(notifications).size !== notifications.length) {
@@ -298,7 +313,10 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
           email,
           password,
           email_confirm: true,
-          app_metadata: { padron_admin: isAdmin }
+          app_metadata: {
+            padron_admin: isAdmin || isSuperAdmin,
+            padron_superadmin: isSuperAdmin
+          }
         }
       });
       if (!createdAuthUser?.id || !UUID_PATTERN.test(createdAuthUser.id)) {
@@ -331,17 +349,24 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
         throw new AdminError(400, "INVALID_ID");
       }
       if (!values || typeof values !== "object" || Array.isArray(values) ||
-          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password", "is_admin"].includes(key))) {
+          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password", "is_admin", "is_superadmin"].includes(key))) {
         throw new AdminError(400, "INVALID_VALUES");
       }
 
+      const hasAdminRole = Object.hasOwn(values, "is_admin");
+      const hasSuperAdminRole = Object.hasOwn(values, "is_superadmin");
+      if (hasSuperAdminRole && !auditActor.isSuperAdmin) {
+        throw new AdminError(403, "SUPER_ADMIN_REQUIRED");
+      }
       const email = typeof values.email === "string" ? values.email.trim().toLowerCase() : "";
       const username = typeof values.username === "string" ? values.username.trim() : "";
       const nombreCompleto = typeof values.nombre_completo === "string" ? values.nombre_completo.trim() : "";
       const notifications = values.notificaciones;
       const password = values.password;
       const isAdmin = values.is_admin;
-      if (isAdmin !== undefined && typeof isAdmin !== "boolean") {
+      const isSuperAdmin = values.is_superadmin;
+      if ((isAdmin !== undefined && typeof isAdmin !== "boolean") ||
+          (isSuperAdmin !== undefined && typeof isSuperAdmin !== "boolean")) {
         throw new AdminError(400, "INVALID_VALUES");
       }
       if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -371,16 +396,28 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
 
       const authPayload = {};
       let authUser;
-      if (isAdmin !== undefined) {
+      if (hasAdminRole || hasSuperAdminRole) {
         authUser = await authAdminRequest(`users/${encodeURIComponent(id)}`);
-        const currentEmail = authUser?.email?.toLowerCase();
-        if (!isAdmin && ADMIN_EMAILS.has(currentEmail)) {
-          throw new AdminError(409, "PROTECTED_ADMIN");
+        const targetRoles = userRoles(authUser);
+        const targetIsOwner = authUser?.email?.toLowerCase() === SUPER_ADMIN_EMAIL;
+        const nextIsSuperAdmin = isSuperAdmin === undefined ? targetRoles.isSuperAdmin : isSuperAdmin;
+        const nextIsAdmin = nextIsSuperAdmin || (isAdmin === undefined ? targetRoles.isAdmin : isAdmin);
+
+        if (!auditActor.isSuperAdmin && targetRoles.isAdmin && !nextIsAdmin) {
+          throw new AdminError(403, "ADMIN_DEMOTION_FORBIDDEN");
         }
-        if (!authUser?.app_metadata || authUser.app_metadata.padron_admin !== isAdmin) {
+        if (targetIsOwner && (!nextIsAdmin || !nextIsSuperAdmin)) {
+          throw new AdminError(409, "PROTECTED_SUPER_ADMIN");
+        }
+        if (nextIsSuperAdmin && isAdmin === false) {
+          throw new AdminError(400, "INVALID_ROLE_CHANGE");
+        }
+        if (authUser?.app_metadata?.padron_admin !== nextIsAdmin ||
+            authUser?.app_metadata?.padron_superadmin !== nextIsSuperAdmin) {
           authPayload.app_metadata = {
             ...(authUser?.app_metadata || {}),
-            padron_admin: isAdmin
+            padron_admin: nextIsAdmin,
+            padron_superadmin: nextIsSuperAdmin
           };
         }
       }
