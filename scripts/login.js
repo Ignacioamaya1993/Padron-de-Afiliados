@@ -2,6 +2,11 @@
 import { login } from "./auth.js";
 import { supabase } from "./supabase.js";
 
+const ADMIN_EMAILS = new Set([
+  "ignacioamaya04@gmail.com",
+  "npagano@obra-social.local",
+  "pfernandezmaceo@gmail.com"
+]);
 const emailInput = document.getElementById("email");
 const passwordInput = document.getElementById("password");
 const loginBtn = document.getElementById("loginBtn");
@@ -62,7 +67,7 @@ async function verificarSesionExistente() {
 
     if (permitida) {
       const { data: { user } } = await supabase.auth.getUser();
-      window.location.href = user?.email?.toLowerCase() === "ignacioamaya04@gmail.com"
+      window.location.href = ADMIN_EMAILS.has(user?.email?.toLowerCase())
         ? "/pages/admin.html"
         : "/pages/padron.html";
       return;
@@ -113,7 +118,7 @@ try {
     await login(identificador, password);
 
     const { data: { user } } = await supabase.auth.getUser();
-    if (user?.email?.toLowerCase() === "ignacioamaya04@gmail.com") {
+    if (ADMIN_EMAILS.has(user?.email?.toLowerCase())) {
       if (ventanaAdmin && !ventanaAdmin.closed) {
         ventanaAdmin.location.replace("/pages/admin.html");
       } else {

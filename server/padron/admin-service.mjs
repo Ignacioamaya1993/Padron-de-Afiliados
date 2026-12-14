@@ -1,6 +1,25 @@
-const ADMIN_EMAIL = "ignacioamaya04@gmail.com";
+const ADMIN_EMAILS = new Set([
+  "ignacioamaya04@gmail.com",
+  "npagano@obra-social.local",
+  "pfernandezmaceo@gmail.com"
+]);
 const SUPABASE_URL = "https://vzqduywffrzhcrjtercs.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_SWACMtwkxQ58dhDSwFSofA_ZfEe6HIt";
+const USER_NOTIFICATIONS = [
+  "internaciones",
+  "practicas",
+  "odontologia",
+  "practicas_reintegro",
+  "atencionDomiciliaria",
+  "oxigenoterapia",
+  "expediente_discapacidad",
+  "materiales_ortopedicos",
+  "traslado_ambulancia",
+  "medicamentos",
+  "derivaciones",
+  "Insumo de diabetes"
+];
+const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export const CATALOGS = {
   planes: { label: "Planes", fields: ["nombre", "activo"], idType: "uuid" },
@@ -65,10 +84,47 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     }
 
     const user = await parseResponseBody(response);
-    if (!response.ok || user?.email?.toLowerCase() !== ADMIN_EMAIL) {
+    if (!response.ok || !ADMIN_EMAILS.has(user?.email?.toLowerCase())) {
       throw new AdminError(403, "FORBIDDEN");
     }
     return { id: user.id, email: user.email.toLowerCase() };
+  }
+
+  async function authAdminRequest(userId, payload) {
+    let response;
+    try {
+      response = await transport(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+        method: "PUT",
+        headers: {
+          apikey: secret,
+          Authorization: `Bearer ${secret}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload),
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000)
+      });
+    } catch {
+      throw new AdminError(503, "SERVICE_UNAVAILABLE");
+    }
+
+    const data = await parseResponseBody(response);
+    if (!response.ok) {
+      const code = data?.code || data?.error_code || data?.msg;
+      console.error("Admin auth user update failed", {
+        status: response.status,
+        code: typeof code === "string" ? code.slice(0, 80) : "unknown"
+      });
+      if (["email_exists", "user_already_exists"].includes(code)) {
+        throw new AdminError(409, "EMAIL_IN_USE");
+      }
+      if (["password_too_short", "weak_password"].includes(code)) {
+        throw new AdminError(400, "INVALID_PASSWORD");
+      }
+      throw new AdminError(response.status < 500 ? 400 : 503, "USER_UPDATE_FAILED");
+    }
+    return data;
   }
 
   function parseContentRange(value, fallback = 0) {
@@ -160,6 +216,79 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
 
   return async function manage({ accessToken, action, table, id, values }) {
     auditActor = await verifyAdmin(accessToken);
+    if (action === "list_users") {
+      return databaseRequest("usuarios?select=id,email,username,notificaciones,nombre_completo,auth_user_id&order=email.asc");
+    }
+    if (action === "update_user") {
+      if (typeof id !== "string" || !UUID_PATTERN.test(id)) {
+        throw new AdminError(400, "INVALID_ID");
+      }
+      if (!values || typeof values !== "object" || Array.isArray(values) ||
+          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password"].includes(key))) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+
+      const email = typeof values.email === "string" ? values.email.trim().toLowerCase() : "";
+      const username = typeof values.username === "string" ? values.username.trim() : "";
+      const nombreCompleto = typeof values.nombre_completo === "string" ? values.nombre_completo.trim() : "";
+      const notifications = values.notificaciones;
+      const password = values.password;
+      if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new AdminError(400, "INVALID_EMAIL");
+      }
+      if (!username || username.length > 80 || !nombreCompleto || nombreCompleto.length > 160) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+      if (!Array.isArray(notifications) || notifications.length > USER_NOTIFICATIONS.length ||
+          notifications.some(value => typeof value !== "string" || !USER_NOTIFICATIONS.includes(value)) ||
+          new Set(notifications).size !== notifications.length) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+      if (password !== undefined && password !== "" &&
+          (typeof password !== "string" || password.length < 6 || password.length > 128)) {
+        throw new AdminError(400, "INVALID_PASSWORD");
+      }
+
+      const matches = await databaseRequest(`usuarios?${new URLSearchParams({
+        select: "email,auth_user_id",
+        auth_user_id: `eq.${id}`,
+        limit: "1"
+      })}`);
+      if (!Array.isArray(matches) || matches.length !== 1) {
+        throw new AdminError(404, "USER_NOT_FOUND");
+      }
+
+      const authPayload = {};
+      if (matches[0].email?.toLowerCase() !== email) {
+        authPayload.email = email;
+        authPayload.email_confirm = true;
+      }
+      if (typeof password === "string" && password) authPayload.password = password;
+
+      const authUpdated = Object.keys(authPayload).length > 0;
+      if (authUpdated) await authAdminRequest(id, authPayload);
+
+      let updated;
+      try {
+        updated = await databaseRequest(`usuarios?auth_user_id=eq.${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({
+            email,
+            username,
+            nombre_completo: nombreCompleto,
+            notificaciones: notifications
+          })
+        });
+      } catch (error) {
+        if (authUpdated) throw new AdminError(503, "USER_SYNC_FAILED");
+        throw error;
+      }
+      if (!Array.isArray(updated) || updated.length !== 1) {
+        throw new AdminError(404, authUpdated ? "USER_SYNC_FAILED" : "USER_NOT_FOUND");
+      }
+      return { ok: true };
+    }
     if (action === "list_sessions") {
       return databaseRequest(auditQuery(values, "inicio", "inicio", "email").path, { withMeta: true, headers: { Prefer: "count=exact" } });
     }

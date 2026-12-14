@@ -15,7 +15,13 @@ const messages = {
   DUPLICATE_NAME: "Ya existe una opción con ese nombre.",
   IN_USE: "Este registro está relacionado con otros datos y no se puede eliminar.",
   DATABASE_PERMISSION: "Supabase rechazó el cambio por permisos. Revisá la clave del servidor.",
-  DATABASE_ERROR: "No se pudo guardar el cambio. Revisá si el nombre ya existe."
+  DATABASE_ERROR: "No se pudo guardar el cambio. Revisá si el nombre ya existe.",
+  INVALID_EMAIL: "Ingresá un email válido.",
+  INVALID_PASSWORD: "La contraseña nueva debe tener entre 6 y 128 caracteres.",
+  USER_NOT_FOUND: "No se encontró el usuario solicitado.",
+  EMAIL_IN_USE: "Ese email ya está asociado a otra cuenta.",
+  USER_UPDATE_FAILED: "No se pudo actualizar la cuenta de autenticación.",
+  USER_SYNC_FAILED: "La autenticación se actualizó, pero no se pudo sincronizar el perfil del usuario. Volvé a guardar para reintentar."
 };
 
 export function createHandler({ env = process.env, transport = fetch } = {}) {

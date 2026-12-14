@@ -1,6 +1,38 @@
 import { supabase } from "./supabase.js";
 
-const ADMIN_EMAIL = "ignacioamaya04@gmail.com";
+const ADMIN_EMAILS = new Set([
+  "ignacioamaya04@gmail.com",
+  "npagano@obra-social.local",
+  "pfernandezmaceo@gmail.com"
+]);
+const USER_NOTIFICATIONS = [
+  "internaciones",
+  "practicas",
+  "odontologia",
+  "practicas_reintegro",
+  "atencionDomiciliaria",
+  "oxigenoterapia",
+  "expediente_discapacidad",
+  "materiales_ortopedicos",
+  "traslado_ambulancia",
+  "medicamentos",
+  "derivaciones",
+  "Insumo de diabetes"
+];
+const notificationLabels = {
+  internaciones: "Internaciones",
+  practicas: "Prácticas",
+  odontologia: "Odontología",
+  practicas_reintegro: "Prácticas por reintegro",
+  atencionDomiciliaria: "Atención domiciliaria",
+  oxigenoterapia: "Oxigenoterapia",
+  expediente_discapacidad: "Expediente de discapacidad",
+  materiales_ortopedicos: "Materiales ortopédicos",
+  traslado_ambulancia: "Traslado en ambulancia",
+  medicamentos: "Medicamentos",
+  derivaciones: "Derivaciones",
+  "Insumo de diabetes": "Insumo de diabetes"
+};
 const catalogs = [
   { key: "planes", label: "Planes", active: true },
   { key: "categorias", label: "Categorías", active: true },
@@ -35,6 +67,7 @@ const auditViews = [
   { key: "audit_sessions", label: "Inicios de sesión", view: "sessions" },
   { key: "audit_changes", label: "Cambios de datos", view: "changes" }
 ];
+const usersView = { key: "users", label: "Usuarios" };
 
 function escapeText(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -90,6 +123,19 @@ function drawNav(filter = "") {
       button.addEventListener("click", () => loadAudit(item));
       nav.append(button);
     });
+  }
+  if (usersView.label.toLowerCase().includes(filter.toLowerCase())) {
+    const heading = document.createElement("p");
+    heading.className = "admin-eyebrow";
+    heading.textContent = "CUENTAS";
+    nav.append(heading);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `catalog-nav-button${selected?.key === usersView.key ? " is-active" : ""}`;
+    if (selected?.key === usersView.key) button.setAttribute("aria-current", "page");
+    button.textContent = usersView.label;
+    button.addEventListener("click", loadUsers);
+    nav.append(button);
   }
   const visibleCatalogs = catalogs.filter(item => item.label.toLowerCase().includes(filter.toLowerCase()));
   if (visibleCatalogs.length) {
@@ -202,6 +248,63 @@ async function loadCatalog(item) {
   panel.innerHTML = `<div class="admin-empty"><span class="admin-empty-mark">…</span><h2>Cargando ${escapeText(item.label.toLowerCase())}</h2></div>`;
   try { rows = await api("list", item.key); drawCatalog(); }
   catch (error) { panel.innerHTML = `<div class="admin-empty"><h2>No se pudo cargar el catálogo</h2><p>${escapeText(error.message)}</p></div>`; }
+}
+
+function drawUsers() {
+  const cards = rows.map(user => {
+    const notifications = Array.isArray(user.notificaciones) ? user.notificaciones : [];
+    return `<article class="user-card">
+      <div class="user-card-heading"><div><p class="admin-eyebrow">CUENTA</p><h3>${escapeText(user.nombre_completo || user.email)}</h3><p>${escapeText(user.email)}</p></div></div>
+      <form class="user-edit-form" data-id="${escapeText(user.auth_user_id)}">
+        <div class="user-fields">
+          <label>Email<input name="email" type="email" value="${escapeText(user.email)}" maxlength="320" autocomplete="email" required></label>
+          <label>Usuario<input name="username" type="text" value="${escapeText(user.username)}" maxlength="80" autocomplete="off" required></label>
+          <label>Nombre completo<input name="nombre_completo" type="text" value="${escapeText(user.nombre_completo)}" maxlength="160" autocomplete="name" required></label>
+          <label>Nueva contraseña<input name="password" type="password" minlength="6" maxlength="128" autocomplete="new-password" placeholder="Dejar en blanco para mantenerla"></label>
+        </div>
+        <fieldset class="user-notifications"><legend>Notificaciones visibles</legend>
+          <div class="user-notification-options">${USER_NOTIFICATIONS.map(notification => `<label><input type="checkbox" name="notificaciones" value="${escapeText(notification)}"${notifications.includes(notification) ? " checked" : ""}><span>${escapeText(notificationLabels[notification])}</span></label>`).join("")}</div>
+        </fieldset>
+        <div class="user-card-actions"><button class="admin-primary" type="submit">Guardar cambios</button></div>
+      </form>
+    </article>`;
+  }).join("");
+  panel.innerHTML = `<div class="catalog-heading"><div><p class="admin-eyebrow">CUENTAS</p><h2>Usuarios</h2><p>Actualizá el acceso y los datos del perfil. Dejá la contraseña vacía para conservarla.</p></div><span class="catalog-count">${rows.length} ${rows.length === 1 ? "usuario" : "usuarios"}</span></div>
+    ${cards ? `<div class="user-list">${cards}</div>` : `<div class="admin-empty"><h2>No hay usuarios registrados</h2></div>`}`;
+
+  panel.querySelectorAll(".user-edit-form").forEach(form => form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const submit = form.querySelector("button[type=submit]");
+    const password = form.elements.password.value;
+    const values = {
+      email: form.elements.email.value,
+      username: form.elements.username.value,
+      nombre_completo: form.elements.nombre_completo.value,
+      notificaciones: [...form.querySelectorAll('input[name="notificaciones"]:checked')].map(input => input.value)
+    };
+    if (password) values.password = password;
+    submit.disabled = true;
+    try {
+      await api("update_user", null, values, form.dataset.id);
+      await loadUsers();
+      showNotice("Datos del usuario actualizados.");
+    } catch (error) {
+      showNotice(error.message, "error");
+      submit.disabled = false;
+    }
+  }));
+}
+
+async function loadUsers() {
+  selected = usersView;
+  drawNav(search.value);
+  panel.innerHTML = `<div class="admin-empty"><span class="admin-empty-mark">…</span><h2>Cargando usuarios</h2></div>`;
+  try {
+    rows = await api("list_users");
+    drawUsers();
+  } catch (error) {
+    panel.innerHTML = `<div class="admin-empty"><h2>No se pudieron cargar los usuarios</h2><p>${escapeText(error.message)}</p></div>`;
+  }
 }
 
 function dateLabel(value) {
@@ -353,7 +456,7 @@ document.getElementById("adminLogout").addEventListener("click", async () => {
 });
 
 const { data: { user }, error } = await supabase.auth.getUser();
-if (error || user?.email?.toLowerCase() !== ADMIN_EMAIL) {
+if (error || !ADMIN_EMAILS.has(user?.email?.toLowerCase())) {
   window.location.replace(user ? "/pages/padron.html" : "/pages/login.html");
 } else {
   document.getElementById("adminEmail").textContent = user.email;
