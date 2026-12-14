@@ -116,6 +116,22 @@ test("02 - Login por correo normalizado", async () => {
   );
 });
 
+test("El nombre de usuario acepta mayúsculas y minúsculas", async () => {
+  for (const identifier of ["iamaya", "Iamaya", "IAMAYA"]) {
+    const { authenticate, calls } = setup();
+
+    await authenticate({
+      ...credentials,
+      identifier
+    });
+
+    assert.equal(
+      calls.find(call => call.url.endsWith("/padron_resolve_login")).body.p_identifier,
+      "iamaya"
+    );
+  }
+});
+
 test("03 - Contadores protegidos mediante HMAC", async () => {
   const { authenticate, calls } = setup();
 

@@ -12,7 +12,7 @@ const messages = {
   INVALID_NAME: "Ingresá un nombre.",
   INVALID_NAME_LENGTH: "El nombre supera el largo permitido para este catálogo.",
   READ_ONLY_CATALOG: "Este catálogo contiene opciones fijas y no admite cambios.",
-  DUPLICATE_NAME: "Ya existe una opción con ese nombre.",
+  DUPLICATE_NAME: "Ya existe un registro con ese nombre.",
   IN_USE: "Este registro está relacionado con otros datos y no se puede eliminar.",
   DATABASE_PERMISSION: "Supabase rechazó el cambio por permisos. Revisá la clave del servidor.",
   DATABASE_ERROR: "No se pudo guardar el cambio. Revisá si el nombre ya existe.",
@@ -20,7 +20,10 @@ const messages = {
   INVALID_PASSWORD: "La contraseña nueva debe tener entre 6 y 128 caracteres.",
   USER_NOT_FOUND: "No se encontró el usuario solicitado.",
   EMAIL_IN_USE: "Ese email ya está asociado a otra cuenta.",
+  USERNAME_IN_USE: "Ese nombre de usuario ya está en uso.",
+  PROTECTED_ADMIN: "No se puede desactivar a un administrador principal.",
   USER_UPDATE_FAILED: "No se pudo actualizar la cuenta de autenticación.",
+  USER_CREATE_FAILED: "No se pudo vincular la cuenta de autenticación con su perfil. Intentá nuevamente.",
   USER_SYNC_FAILED: "La autenticación se actualizó, pero no se pudo sincronizar el perfil del usuario. Volvé a guardar para reintentar."
 };
 

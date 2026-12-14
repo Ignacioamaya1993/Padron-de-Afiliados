@@ -198,7 +198,7 @@ function drawCatalog() {
   panel.innerHTML = `
     <div class="catalog-heading"><div><p class="admin-eyebrow">CATÁLOGO</p><h2>${escapeText(item.label)}</h2><p>Los cambios se reflejan en los formularios conectados a este catálogo.</p></div><span class="catalog-count">${rows.length} ${rows.length === 1 ? "registro" : "registros"}</span></div>
     ${item.readOnly ? `<div class="admin-readonly-note" role="note">${escapeText(item.note)}</div>` : `<section class="catalog-create"><h3>Agregar opción</h3><form id="createForm"><label class="visually-hidden" for="newCatalogValue">Nombre de la opción</label><input id="newCatalogValue" name="nombre" type="text" maxlength="${item.maxNameLength || 120}" placeholder="${item.maxNameLength ? `Hasta ${item.maxNameLength} caracteres` : "Nombre de la opción"}" required>${item.active ? `<label class="admin-check"><input name="activo" type="checkbox" checked>Activo</label>` : ""}${item.titular ? `<label class="admin-check"><input name="es_titular" type="checkbox">Titular</label>` : ""}<button class="admin-primary" type="submit">Agregar</button></form></section>`}
-    <div class="catalog-table-wrap"><table class="catalog-table"><thead><tr><th scope="col">Nombre</th>${extraColumn ? `<th scope="col">${item.active ? "Estado" : "Titular"}</th>` : ""}${actionColumn ? `<th scope="col"><span class="visually-hidden">Acciones</span></th>` : ""}</tr></thead><tbody>${rowsMarkup || `<tr><td colspan="${(extraColumn ? 1 : 0) + (actionColumn ? 2 : 1)}">Todavía no hay opciones.</td></tr>`}</tbody></table></div>
+    <div class="catalog-table-wrap"><table class="catalog-table catalog-values-table"><thead><tr><th scope="col">Nombre</th>${extraColumn ? `<th scope="col">${item.active ? "Estado" : "Titular"}</th>` : ""}${actionColumn ? `<th scope="col"><span class="visually-hidden">Acciones</span></th>` : ""}</tr></thead><tbody>${rowsMarkup || `<tr><td colspan="${(extraColumn ? 1 : 0) + (actionColumn ? 2 : 1)}">Todavía no hay opciones.</td></tr>`}</tbody></table></div>
     ${!item.readOnly ? (item.note ? `<p class="admin-note">${escapeText(item.note)}</p>` : `<p class="admin-note">Si una opción ya está usada por afiliados o fichas, la base de datos impedirá eliminarla para conservar las relaciones existentes.</p>`) : ""}`;
 
   if (item.readOnly) return;
@@ -253,8 +253,15 @@ async function loadCatalog(item) {
 function drawUsers() {
   const cards = rows.map(user => {
     const notifications = Array.isArray(user.notificaciones) ? user.notificaciones : [];
-    return `<article class="user-card">
-      <div class="user-card-heading"><div><p class="admin-eyebrow">CUENTA</p><h3>${escapeText(user.nombre_completo || user.email)}</h3><p>${escapeText(user.email)}</p></div></div>
+    const isBootstrapAdmin = ADMIN_EMAILS.has(user.email?.toLowerCase());
+    const adminLabel = isBootstrapAdmin ? "Administrador principal" : user.is_admin ? "Administrador" : "Usuario";
+    return `<details class="user-card"${user.auth_user_id === drawUsers.expandedId ? " open" : ""} data-user-id="${escapeText(user.auth_user_id)}">
+      <summary class="user-card-summary">
+        <span class="user-card-identity"><strong>${escapeText(user.nombre_completo || user.email)}</strong><small>${escapeText(user.email)}</small></span>
+        <span class="user-card-badge${user.is_admin ? " is-admin" : ""}">${escapeText(adminLabel)}</span>
+        <span class="user-card-expand" aria-hidden="true">Editar⌄</span>
+      </summary>
+      <div class="user-card-content">
       <form class="user-edit-form" data-id="${escapeText(user.auth_user_id)}">
         <div class="user-fields">
           <label>Email<input name="email" type="email" value="${escapeText(user.email)}" maxlength="320" autocomplete="email" required></label>
@@ -262,14 +269,34 @@ function drawUsers() {
           <label>Nombre completo<input name="nombre_completo" type="text" value="${escapeText(user.nombre_completo)}" maxlength="160" autocomplete="name" required></label>
           <label>Nueva contraseña<input name="password" type="password" minlength="6" maxlength="128" autocomplete="new-password" placeholder="Dejar en blanco para mantenerla"></label>
         </div>
+        <label class="user-admin-toggle"><input name="is_admin" type="checkbox"${user.is_admin ? " checked" : ""}${isBootstrapAdmin ? " disabled" : ""}><span>${isBootstrapAdmin ? "Administrador principal (no se puede desactivar)" : "Administrador"}</span></label>
         <fieldset class="user-notifications"><legend>Notificaciones visibles</legend>
           <div class="user-notification-options">${USER_NOTIFICATIONS.map(notification => `<label><input type="checkbox" name="notificaciones" value="${escapeText(notification)}"${notifications.includes(notification) ? " checked" : ""}><span>${escapeText(notificationLabels[notification])}</span></label>`).join("")}</div>
         </fieldset>
         <div class="user-card-actions"><button class="admin-primary" type="submit">Guardar cambios</button></div>
       </form>
-    </article>`;
+      </div>
+    </details>`;
   }).join("");
-  panel.innerHTML = `<div class="catalog-heading"><div><p class="admin-eyebrow">CUENTAS</p><h2>Usuarios</h2><p>Actualizá el acceso y los datos del perfil. Dejá la contraseña vacía para conservarla.</p></div><span class="catalog-count">${rows.length} ${rows.length === 1 ? "usuario" : "usuarios"}</span></div>
+  const notificationOptions = USER_NOTIFICATIONS.map(notification => `<label><input type="checkbox" name="notificaciones" value="${escapeText(notification)}"><span>${escapeText(notificationLabels[notification])}</span></label>`).join("");
+  panel.innerHTML = `<div class="catalog-heading"><div><p class="admin-eyebrow">CUENTAS</p><h2>Usuarios</h2><p>Seleccioná un usuario para editar sus datos y permisos.</p></div><span class="catalog-count">${rows.length} ${rows.length === 1 ? "usuario" : "usuarios"}</span></div>
+    <details class="user-create">
+      <summary><span>Crear nuevo usuario</span><small aria-hidden="true">+</small></summary>
+      <form id="userCreateForm">
+        <div class="user-fields">
+          <label>Email<input name="email" type="email" maxlength="320" autocomplete="email" required></label>
+          <label>Contraseña<input name="password" type="password" minlength="6" maxlength="128" autocomplete="new-password" required></label>
+          <label>Usuario<input name="username" type="text" maxlength="80" autocomplete="off" required></label>
+          <label>Nombre completo<input name="nombre_completo" type="text" maxlength="160" autocomplete="name" required></label>
+        </div>
+        <label class="user-admin-toggle"><input name="is_admin" type="checkbox"><span>Administrador</span></label>
+        <fieldset class="user-notifications"><legend>Notificaciones visibles (opcional)</legend>
+          <div class="user-notification-options">${notificationOptions}</div>
+          <p class="admin-note">Si todavía no están definidas, podés dejar todas sin seleccionar y asignarlas después.</p>
+        </fieldset>
+        <div class="user-card-actions"><button class="admin-primary" type="submit">Crear usuario</button></div>
+      </form>
+    </details>
     ${cards ? `<div class="user-list">${cards}</div>` : `<div class="admin-empty"><h2>No hay usuarios registrados</h2></div>`}`;
 
   panel.querySelectorAll(".user-edit-form").forEach(form => form.addEventListener("submit", async event => {
@@ -280,23 +307,48 @@ function drawUsers() {
       email: form.elements.email.value,
       username: form.elements.username.value,
       nombre_completo: form.elements.nombre_completo.value,
+      is_admin: form.elements.is_admin.checked,
       notificaciones: [...form.querySelectorAll('input[name="notificaciones"]:checked')].map(input => input.value)
     };
     if (password) values.password = password;
     submit.disabled = true;
     try {
       await api("update_user", null, values, form.dataset.id);
-      await loadUsers();
+      await loadUsers(form.dataset.id);
       showNotice("Datos del usuario actualizados.");
     } catch (error) {
       showNotice(error.message, "error");
       submit.disabled = false;
     }
   }));
+
+  panel.querySelector("#userCreateForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector("button[type=submit]");
+    const values = {
+      email: form.elements.email.value,
+      password: form.elements.password.value,
+      username: form.elements.username.value,
+      nombre_completo: form.elements.nombre_completo.value,
+      is_admin: form.elements.is_admin.checked,
+      notificaciones: [...form.querySelectorAll('input[name="notificaciones"]:checked')].map(input => input.value)
+    };
+    submit.disabled = true;
+    try {
+      await api("create_user", null, values);
+      await loadUsers();
+      showNotice("Usuario creado.");
+    } catch (error) {
+      showNotice(error.message, "error");
+      submit.disabled = false;
+    }
+  });
 }
 
-async function loadUsers() {
+async function loadUsers(expandedId = null) {
   selected = usersView;
+  drawUsers.expandedId = expandedId;
   drawNav(search.value);
   panel.innerHTML = `<div class="admin-empty"><span class="admin-empty-mark">…</span><h2>Cargando usuarios</h2></div>`;
   try {
@@ -305,6 +357,7 @@ async function loadUsers() {
   } catch (error) {
     panel.innerHTML = `<div class="admin-empty"><h2>No se pudieron cargar los usuarios</h2><p>${escapeText(error.message)}</p></div>`;
   }
+  drawUsers.expandedId = null;
 }
 
 function dateLabel(value) {

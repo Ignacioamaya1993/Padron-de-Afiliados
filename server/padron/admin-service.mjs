@@ -84,23 +84,25 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
     }
 
     const user = await parseResponseBody(response);
-    if (!response.ok || !ADMIN_EMAILS.has(user?.email?.toLowerCase())) {
+    if (!response.ok ||
+        (!ADMIN_EMAILS.has(user?.email?.toLowerCase()) &&
+          user?.app_metadata?.padron_admin !== true)) {
       throw new AdminError(403, "FORBIDDEN");
     }
     return { id: user.id, email: user.email.toLowerCase() };
   }
 
-  async function authAdminRequest(userId, payload) {
+  async function authAdminRequest(path, { method = "GET", payload } = {}) {
     let response;
     try {
-      response = await transport(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
-        method: "PUT",
+      response = await transport(`${SUPABASE_URL}/auth/v1/admin/${path}`, {
+        method,
         headers: {
           apikey: secret,
           Authorization: `Bearer ${secret}`,
-          "Content-Type": "application/json"
+          ...(payload ? { "Content-Type": "application/json" } : {})
         },
-        body: JSON.stringify(payload),
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(10000)
@@ -125,6 +127,30 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       throw new AdminError(response.status < 500 ? 400 : 503, "USER_UPDATE_FAILED");
     }
     return data;
+  }
+
+  async function listAuthUsers() {
+    const users = [];
+    let page = 1;
+    while (page <= 10000) {
+      const result = await authAdminRequest(`users?page=${page}&per_page=100`);
+      if (!Array.isArray(result?.users)) {
+        throw new AdminError(503, "SERVICE_UNAVAILABLE");
+      }
+      users.push(...result.users);
+      if (result.nextPage) {
+        page = Number(result.nextPage);
+        if (!Number.isSafeInteger(page) || page < 1) {
+          throw new AdminError(503, "SERVICE_UNAVAILABLE");
+        }
+      } else if (result.users.length < 100) {
+        break;
+      } else {
+        page += 1;
+      }
+    }
+    if (page > 10000) throw new AdminError(503, "SERVICE_UNAVAILABLE");
+    return users;
   }
 
   function parseContentRange(value, fallback = 0) {
@@ -217,14 +243,95 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
   return async function manage({ accessToken, action, table, id, values }) {
     auditActor = await verifyAdmin(accessToken);
     if (action === "list_users") {
-      return databaseRequest("usuarios?select=id,email,username,notificaciones,nombre_completo,auth_user_id&order=email.asc");
+      const [users, authUsers] = await Promise.all([
+        databaseRequest("usuarios?select=id,email,username,notificaciones,nombre_completo,auth_user_id&order=email.asc"),
+        listAuthUsers()
+      ]);
+      const authById = new Map(authUsers.map(user => [user.id, user]));
+      return users.map(user => {
+        const authUser = authById.get(user.auth_user_id);
+        return {
+          ...user,
+          email: authUser?.email || user.email,
+          is_admin: ADMIN_EMAILS.has(authUser?.email?.toLowerCase()) ||
+            authUser?.app_metadata?.padron_admin === true
+        };
+      });
+    }
+    if (action === "create_user") {
+      if (!values || typeof values !== "object" || Array.isArray(values) ||
+          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password", "is_admin"].includes(key))) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+      const email = typeof values.email === "string" ? values.email.trim().toLowerCase() : "";
+      const username = typeof values.username === "string" ? values.username.trim() : "";
+      const nombreCompleto = typeof values.nombre_completo === "string" ? values.nombre_completo.trim() : "";
+      const password = values.password;
+      const notifications = values.notificaciones === undefined ? [] : values.notificaciones;
+      const isAdmin = values.is_admin === undefined ? false : values.is_admin;
+      if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new AdminError(400, "INVALID_EMAIL");
+      }
+      if (!username || username.length > 80 || !nombreCompleto || nombreCompleto.length > 160) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+      if (typeof password !== "string" || password.length < 6 || password.length > 128) {
+        throw new AdminError(400, "INVALID_PASSWORD");
+      }
+      if (typeof isAdmin !== "boolean") throw new AdminError(400, "INVALID_VALUES");
+      if (!Array.isArray(notifications) || notifications.length > USER_NOTIFICATIONS.length ||
+          notifications.some(value => typeof value !== "string" || !USER_NOTIFICATIONS.includes(value)) ||
+          new Set(notifications).size !== notifications.length) {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
+
+      const [existingEmail, existingUsername] = await Promise.all([
+        databaseRequest(`usuarios?${new URLSearchParams({ select: "id", email: `eq.${email}`, limit: "1" })}`),
+        databaseRequest(`usuarios?${new URLSearchParams({ select: "id", username: `eq.${username}`, limit: "1" })}`)
+      ]);
+      if (existingEmail.length) throw new AdminError(409, "EMAIL_IN_USE");
+      if (existingUsername.length) throw new AdminError(409, "USERNAME_IN_USE");
+
+      const createdAuthUser = await authAdminRequest("users", {
+        method: "POST",
+        payload: {
+          email,
+          password,
+          email_confirm: true,
+          app_metadata: { padron_admin: isAdmin }
+        }
+      });
+      if (!createdAuthUser?.id || !UUID_PATTERN.test(createdAuthUser.id)) {
+        throw new AdminError(503, "USER_SYNC_FAILED");
+      }
+      try {
+        await databaseRequest("usuarios", {
+          method: "POST",
+          headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({
+            email,
+            username,
+            nombre_completo: nombreCompleto,
+            notificaciones: notifications,
+            auth_user_id: createdAuthUser.id
+          })
+        });
+      } catch {
+        try {
+          await authAdminRequest(`users/${encodeURIComponent(createdAuthUser.id)}`, { method: "DELETE" });
+        } catch {
+          throw new AdminError(503, "USER_SYNC_FAILED");
+        }
+        throw new AdminError(400, "USER_CREATE_FAILED");
+      }
+      return { ok: true };
     }
     if (action === "update_user") {
       if (typeof id !== "string" || !UUID_PATTERN.test(id)) {
         throw new AdminError(400, "INVALID_ID");
       }
       if (!values || typeof values !== "object" || Array.isArray(values) ||
-          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password"].includes(key))) {
+          Object.keys(values).some(key => !["email", "username", "nombre_completo", "notificaciones", "password", "is_admin"].includes(key))) {
         throw new AdminError(400, "INVALID_VALUES");
       }
 
@@ -233,6 +340,10 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       const nombreCompleto = typeof values.nombre_completo === "string" ? values.nombre_completo.trim() : "";
       const notifications = values.notificaciones;
       const password = values.password;
+      const isAdmin = values.is_admin;
+      if (isAdmin !== undefined && typeof isAdmin !== "boolean") {
+        throw new AdminError(400, "INVALID_VALUES");
+      }
       if (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         throw new AdminError(400, "INVALID_EMAIL");
       }
@@ -259,14 +370,34 @@ export function createAdminService({ env = process.env, transport = fetch } = {}
       }
 
       const authPayload = {};
-      if (matches[0].email?.toLowerCase() !== email) {
+      let authUser;
+      if (isAdmin !== undefined) {
+        authUser = await authAdminRequest(`users/${encodeURIComponent(id)}`);
+        const currentEmail = authUser?.email?.toLowerCase();
+        if (!isAdmin && ADMIN_EMAILS.has(currentEmail)) {
+          throw new AdminError(409, "PROTECTED_ADMIN");
+        }
+        if (!authUser?.app_metadata || authUser.app_metadata.padron_admin !== isAdmin) {
+          authPayload.app_metadata = {
+            ...(authUser?.app_metadata || {}),
+            padron_admin: isAdmin
+          };
+        }
+      }
+      const currentEmail = (authUser?.email || matches[0].email)?.toLowerCase();
+      if (currentEmail !== email) {
         authPayload.email = email;
         authPayload.email_confirm = true;
       }
       if (typeof password === "string" && password) authPayload.password = password;
 
       const authUpdated = Object.keys(authPayload).length > 0;
-      if (authUpdated) await authAdminRequest(id, authPayload);
+      if (authUpdated) {
+        await authAdminRequest(`users/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          payload: authPayload
+        });
+      }
 
       let updated;
       try {
